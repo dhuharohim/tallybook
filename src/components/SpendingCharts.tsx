@@ -62,7 +62,7 @@ export function SpendingCharts({ summary }: SpendingChartsProps) {
   return (
     <div className="grid gap-4 lg:grid-cols-12">
       {/* shadcn Charts + Tremor styled Weekly Cashflow Bar Chart */}
-      <TallyCard spotlight className="p-5 lg:col-span-7">
+      <TallyCard variant="default" pattern="ledger-grid" spotlight className="p-5 lg:col-span-7">
         <div className="mb-4 flex flex-wrap items-start justify-between gap-2">
           <div>
             <div className="flex items-center gap-2">
@@ -170,7 +170,7 @@ export function SpendingCharts({ summary }: SpendingChartsProps) {
       </TallyCard>
 
       {/* Tremor-inspired Ranked Category Breakdown */}
-      <TallyCard spotlight className="flex flex-col justify-between p-5 lg:col-span-5">
+      <TallyCard variant="default" pattern="concentric" spotlight className="flex flex-col justify-between p-5 lg:col-span-5">
         <div>
           <div className="mb-4 flex items-center justify-between gap-2">
             <div>

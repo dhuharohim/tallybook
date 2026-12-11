@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { ChevronRight, EyeOff, Receipt, Search, Trash2 } from "lucide-react";
+import { ChevronRight, EyeOff, Loader2, Receipt, Search, Trash2 } from "lucide-react";
 import { Badge, Button, Input, TallyCard } from "@/components/ui/primitives";
 import { formatMoney } from "@/lib/fx";
 import { formatFlagLabel } from "@/lib/labels";
@@ -19,6 +19,7 @@ interface LedgerTableProps {
   receipts: ReceiptRecord[];
   targetCurrency: string;
   selectedId: string | null;
+  isConvertingFx?: boolean;
   onSelect: (id: string) => void;
   onToggleExclude: (id: string) => void;
   onDelete: (id: string) => void;
@@ -68,6 +69,7 @@ export function LedgerTable({
   receipts,
   targetCurrency,
   selectedId,
+  isConvertingFx = false,
   onSelect,
   onToggleExclude,
   onDelete,
@@ -143,9 +145,9 @@ export function LedgerTable({
   ];
 
   return (
-    <TallyCard className="overflow-hidden">
+    <TallyCard variant="default" pattern="ledger-grid">
       {/* Filter & Search Bar */}
-      <div className="flex flex-col gap-3 border-b border-[rgba(20,19,17,0.08)] bg-[#FAF8F4]/70 p-3.5 sm:flex-row sm:items-center sm:justify-between sm:px-4">
+      <div className="flex flex-col gap-3 border-b border-[rgba(20,19,17,0.08)] bg-[#FAF8F4]/80 p-3.5 sm:flex-row sm:items-center sm:justify-between sm:px-4">
         <div className="no-scrollbar -mx-1 flex items-center gap-1 overflow-x-auto px-1 pb-0.5 sm:pb-0">
           {filterChips.map((chip) => {
             const active = filter === chip.id;
@@ -173,7 +175,7 @@ export function LedgerTable({
           })}
         </div>
 
-        <div className="w-full sm:w-56">
+        <div className="w-full sm:w-60">
           <Input
             type="text"
             value={search}
@@ -203,7 +205,7 @@ export function LedgerTable({
       ) : (
         <>
           {/* Mobile Stacked Receipt List (< md) */}
-          <div className="divide-y divide-[rgba(20,19,17,0.08)] md:hidden">
+          <div className="divide-y divide-[rgba(20,19,17,0.08)] bg-white/85 md:hidden">
             {filtered.map((r) => {
               const isSelected = r.id === selectedId;
               return (
@@ -238,7 +240,7 @@ export function LedgerTable({
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
                         <div className="flex items-center gap-1.5">
-                          <span className="font-mono text-[11px] font-semibold text-[#0D5C46]">
+                          <span className="shrink-0 whitespace-nowrap font-mono text-[11px] font-semibold text-[#0D5C46]">
                             {r.id}
                           </span>
                           <span className="truncate text-[14px] font-medium text-[#141311]">
@@ -259,17 +261,27 @@ export function LedgerTable({
                       </div>
 
                       <div className="shrink-0 text-right">
-                        <div
-                          className={`font-mono text-[14px] font-semibold tabular-nums ${
-                            r.excluded
-                              ? "line-through text-[#7C766E]"
-                              : "text-[#141311]"
-                          }`}
-                        >
-                          {r.fx
-                            ? formatMoney(r.fx.convertedTotal, targetCurrency)
-                            : "—"}
-                        </div>
+                        {isConvertingFx ? (
+                          <span className="inline-flex items-center gap-1 font-mono text-[12px] text-[#0D5C46]">
+                            <Loader2
+                              className="h-3 w-3 animate-spin"
+                              strokeWidth={2}
+                            />
+                            Converting...
+                          </span>
+                        ) : (
+                          <div
+                            className={`font-mono text-[14px] font-semibold tabular-nums ${
+                              r.excluded
+                                ? "line-through text-[#7C766E]"
+                                : "text-[#141311]"
+                            }`}
+                          >
+                            {r.fx
+                              ? formatMoney(r.fx.convertedTotal, targetCurrency)
+                              : "—"}
+                          </div>
+                        )}
                         <div className="font-mono text-[11px] tabular-nums text-[#7C766E]">
                           {r.total !== null
                             ? formatMoney(r.total, r.currency)
@@ -291,15 +303,15 @@ export function LedgerTable({
             })}
           </div>
 
-          {/* Desktop Precision Accounting Table (>= md) */}
-          <div className="hidden overflow-x-auto md:block">
+          {/* Desktop Full-Width Precision Accounting Table (>= md) */}
+          <div className="hidden overflow-x-auto bg-white/85 md:block">
             <table className="w-full border-collapse text-left">
               <thead>
                 <tr className="border-b border-[rgba(20,19,17,0.08)] bg-[#FAF8F4] text-[11px] font-semibold uppercase tracking-[0.04em] text-[#7C766E]">
                   <th className="py-2.5 pl-4 pr-3">Receipt</th>
                   <th className="px-3 py-2.5">Date</th>
                   <th className="px-3 py-2.5">Category</th>
-                  <th className="px-3 py-2.5 text-right">Original</th>
+                  <th className="px-3 py-2.5 text-right">Original &amp; FX Rate</th>
                   <th className="px-3 py-2.5 text-right">
                     Converted ({targetCurrency})
                   </th>
@@ -339,11 +351,11 @@ export function LedgerTable({
                             )}
                           </div>
                           <div className="min-w-0">
-                            <div className="flex items-center gap-1.5">
-                              <span className="font-mono text-[11px] font-semibold text-[#0D5C46]">
+                            <div className="flex items-center gap-2">
+                              <span className="shrink-0 whitespace-nowrap font-mono text-[11px] font-semibold text-[#0D5C46]">
                                 {r.id}
                               </span>
-                              <span className="max-w-[180px] truncate font-medium text-[#141311]">
+                              <span className="max-w-[210px] truncate font-medium text-[#141311]">
                                 {r.merchant || (
                                   <span className="text-[#C82829]">
                                     Unreadable receipt
@@ -352,7 +364,7 @@ export function LedgerTable({
                               </span>
                             </div>
                             <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-[#7C766E]">
-                              <span className="max-w-[140px] truncate">
+                              <span className="max-w-[160px] truncate">
                                 {r.fileName}
                               </span>
                               {r.sourceLanguage && (
@@ -362,7 +374,10 @@ export function LedgerTable({
                                 </>
                               )}
                               {r.userEditedFields.length > 0 && (
-                                <Badge variant="brand" className="px-1.5 py-0 text-[10px]">
+                                <Badge
+                                  variant="brand"
+                                  className="px-1.5 py-0 text-[10px]"
+                                >
                                   Edited
                                 </Badge>
                               )}
@@ -386,11 +401,33 @@ export function LedgerTable({
                       <td className="whitespace-nowrap px-3 py-3 text-right font-mono text-[12px] tabular-nums text-[#524E48]">
                         {r.total !== null ? (
                           <div>
-                            <div>{formatMoney(r.total, r.currency)}</div>
-                            {r.fx && r.fx.source !== "same-currency" && (
-                              <div className="text-[10px] text-[#7C766E]">
-                                {r.fx.rate.toFixed(4)} · {r.fx.rateDate}
+                            <div className="font-medium text-[#141311]">
+                              {formatMoney(r.total, r.currency)}
+                            </div>
+                            {isConvertingFx ? (
+                              <div className="text-[10px] text-[#0D5C46]">
+                                Fetching rate...
                               </div>
+                            ) : (
+                              r.fx &&
+                              r.fx.source !== "same-currency" && (
+                                <div className="mt-0.5 inline-flex items-center gap-1 text-[10px] text-[#7C766E]">
+                                  <span
+                                    className={
+                                      r.fx.rateMode === "agreed"
+                                        ? "font-semibold text-[#B67B2A]"
+                                        : "text-[#0D5C46]"
+                                    }
+                                  >
+                                    {r.fx.rateMode === "agreed"
+                                      ? "Agreed"
+                                      : "Daily"}
+                                  </span>
+                                  <span>
+                                    {r.fx.rate.toFixed(4)} · {r.fx.rateDate}
+                                  </span>
+                                </div>
+                              )
                             )}
                           </div>
                         ) : (
@@ -399,7 +436,15 @@ export function LedgerTable({
                       </td>
 
                       <td className="whitespace-nowrap px-3 py-3 text-right font-mono text-[13px] font-semibold tabular-nums text-[#141311]">
-                        {r.excluded ? (
+                        {isConvertingFx ? (
+                          <span className="inline-flex items-center justify-end gap-1.5 text-[12px] font-medium text-[#0D5C46]">
+                            <Loader2
+                              className="h-3.5 w-3.5 animate-spin"
+                              strokeWidth={2}
+                            />
+                            Converting...
+                          </span>
+                        ) : r.excluded ? (
                           <span className="line-through text-[#7C766E]">
                             {r.fx
                               ? formatMoney(r.fx.convertedTotal, targetCurrency)

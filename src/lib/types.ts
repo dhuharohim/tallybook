@@ -63,11 +63,14 @@ export interface FxConversion {
   from: string;
   to: string;
   rate: number;
+  dailyRate?: number;
+  agreedRate?: number | null;
+  rateMode?: "daily" | "agreed";
   rateDate: string;
   requestedDate: string;
   convertedTotal: number;
   convertedTax: number | null;
-  source: "frankfurter" | "currency-api" | "same-currency";
+  source: "frankfurter" | "currency-api" | "same-currency" | "agreed-rate";
   isLatestFallback?: boolean;
 }
 

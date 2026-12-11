@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ChevronsUpDown } from "lucide-react";
 
 export function cn(...classes: Array<string | false | null | undefined>): string {
@@ -44,6 +44,150 @@ export function TallyMark({
         <path d="M3.8 16.5L20.2 7.5" stroke="#F4D799" strokeWidth="2.2" />
       </svg>
     </span>
+  );
+}
+
+/**
+ * Subtle Archival SVG Background Patterns for TallyCard
+ */
+export type CardPattern =
+  | "none"
+  | "ledger-grid"
+  | "tally-marks"
+  | "diagonal-weave"
+  | "concentric";
+
+function CardPatternBackdrop({
+  pattern,
+  dark = false,
+}: {
+  pattern: CardPattern;
+  dark?: boolean;
+}) {
+  if (pattern === "none") return null;
+
+  if (pattern === "tally-marks") {
+    return (
+      <svg
+        aria-hidden="true"
+        className={cn(
+          "pointer-events-none absolute inset-0 h-full w-full",
+          dark ? "text-[#F4D799]/[0.09]" : "text-[#0D5C46]/[0.055]"
+        )}
+        preserveAspectRatio="none"
+      >
+        <defs>
+          <pattern
+            id={dark ? "tb-tally-dark" : "tb-tally-light"}
+            width="64"
+            height="48"
+            patternUnits="userSpaceOnUse"
+          >
+            <g
+              stroke="currentColor"
+              strokeWidth="1.2"
+              strokeLinecap="round"
+              fill="none"
+            >
+              <path d="M12 12v16M18 12v16M24 12v16M30 12v16" />
+              <path d="M9 26L33 14" />
+            </g>
+          </pattern>
+        </defs>
+        <rect
+          width="100%"
+          height="100%"
+          fill={`url(#${dark ? "tb-tally-dark" : "tb-tally-light"})`}
+        />
+      </svg>
+    );
+  }
+
+  if (pattern === "ledger-grid") {
+    return (
+      <svg
+        aria-hidden="true"
+        className={cn(
+          "pointer-events-none absolute inset-0 h-full w-full",
+          dark ? "text-white/[0.06]" : "text-[#141311]/[0.04]"
+        )}
+      >
+        <defs>
+          <pattern
+            id={dark ? "tb-grid-dark" : "tb-grid-light"}
+            width="24"
+            height="24"
+            patternUnits="userSpaceOnUse"
+          >
+            <path
+              d="M 24 0 L 0 0 0 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="0.9"
+            />
+          </pattern>
+        </defs>
+        <rect
+          width="100%"
+          height="100%"
+          fill={`url(#${dark ? "tb-grid-dark" : "tb-grid-light"})`}
+        />
+      </svg>
+    );
+  }
+
+  if (pattern === "diagonal-weave") {
+    return (
+      <svg
+        aria-hidden="true"
+        className={cn(
+          "pointer-events-none absolute inset-0 h-full w-full",
+          dark ? "text-white/[0.06]" : "text-[#0D5C46]/[0.045]"
+        )}
+      >
+        <defs>
+          <pattern
+            id={dark ? "tb-diag-dark" : "tb-diag-light"}
+            width="16"
+            height="16"
+            patternUnits="userSpaceOnUse"
+            patternTransform="rotate(35)"
+          >
+            <line
+              x1="0"
+              y1="0"
+              x2="0"
+              y2="16"
+              stroke="currentColor"
+              strokeWidth="1"
+            />
+          </pattern>
+        </defs>
+        <rect
+          width="100%"
+          height="100%"
+          fill={`url(#${dark ? "tb-diag-dark" : "tb-diag-light"})`}
+        />
+      </svg>
+    );
+  }
+
+  // concentric corner arcs
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 240 160"
+      fill="none"
+      className={cn(
+        "pointer-events-none absolute right-0 bottom-0 h-32 w-48",
+        dark ? "text-[#F4D799]/[0.1]" : "text-[#0D5C46]/[0.06]"
+      )}
+    >
+      <circle cx="220" cy="145" r="42" stroke="currentColor" strokeWidth="1" />
+      <circle cx="220" cy="145" r="74" stroke="currentColor" strokeWidth="1" />
+      <circle cx="220" cy="145" r="106" stroke="currentColor" strokeWidth="1" />
+      <circle cx="220" cy="145" r="138" stroke="currentColor" strokeWidth="1" />
+    </svg>
   );
 }
 
@@ -98,7 +242,14 @@ Button.displayName = "Button";
  * Origin UI + Stripe inspired crisp Badge primitive
  */
 export interface BadgeProps extends React.HTMLAttributes<HTMLSpanElement> {
-  variant?: "neutral" | "brand" | "success" | "warning" | "danger" | "mono";
+  variant?:
+    | "neutral"
+    | "brand"
+    | "success"
+    | "warning"
+    | "danger"
+    | "mono"
+    | "hero";
   dot?: boolean;
 }
 
@@ -110,18 +261,13 @@ export function Badge({
   ...props
 }: BadgeProps) {
   const styles = {
-    neutral:
-      "border-[rgba(20,19,17,0.1)] bg-[#F4F2EC] text-[#524E48]",
-    brand:
-      "border-[#0D5C46]/20 bg-[#EBF6F2] text-[#0D5C46]",
-    success:
-      "border-[#117A4B]/20 bg-[#ECFDF5] text-[#117A4B]",
-    warning:
-      "border-[#B45309]/20 bg-[#FFFBEB] text-[#9A3412]",
-    danger:
-      "border-[#C82829]/20 bg-[#FEF2F2] text-[#B91C1C]",
-    mono:
-      "border-[rgba(20,19,17,0.12)] bg-[#FAF8F4] font-mono tabular-nums text-[#141311]",
+    neutral: "border-[rgba(20,19,17,0.1)] bg-[#F4F2EC] text-[#524E48]",
+    brand: "border-[#0D5C46]/20 bg-[#EBF6F2] text-[#0D5C46]",
+    success: "border-[#117A4B]/20 bg-[#ECFDF5] text-[#117A4B]",
+    warning: "border-[#B45309]/20 bg-[#FFFBEB] text-[#9A3412]",
+    danger: "border-[#C82829]/20 bg-[#FEF2F2] text-[#B91C1C]",
+    mono: "border-[rgba(20,19,17,0.12)] bg-[#FAF8F4] font-mono tabular-nums text-[#141311]",
+    hero: "border-white/15 bg-white/10 font-mono tabular-nums text-[#F4D799]",
   }[variant];
 
   const dotColors = {
@@ -131,6 +277,7 @@ export function Badge({
     warning: "bg-[#D97706]",
     danger: "bg-[#C82829]",
     mono: "bg-[#141311]",
+    hero: "bg-[#F4D799]",
   }[variant];
 
   return (
@@ -154,24 +301,27 @@ export function Badge({
 }
 
 /**
- * Magic UI spotlight + Ramp archival hairline Card container
+ * Magic UI spotlight + Ramp hairline + Signature Archival SVG Pattern Card
  */
 export interface TallyCardProps extends React.HTMLAttributes<HTMLDivElement> {
+  variant?: "default" | "hero" | "tinted";
+  pattern?: CardPattern;
   spotlight?: boolean;
   beam?: boolean;
-  recessed?: boolean;
 }
 
 export function TallyCard({
   className,
+  variant = "default",
+  pattern = "none",
   spotlight = false,
   beam = false,
-  recessed = false,
   children,
   onMouseMove,
   ...props
 }: TallyCardProps) {
   const [coords, setCoords] = useState<{ x: number; y: number } | null>(null);
+  const isHero = variant === "hero";
 
   const handleMove = (e: React.MouseEvent<HTMLDivElement>) => {
     if (spotlight) {
@@ -181,28 +331,40 @@ export function TallyCard({
     onMouseMove?.(e);
   };
 
+  const surfaceClass = {
+    default:
+      "border-[rgba(20,19,17,0.09)] bg-gradient-to-br from-white via-[#FEFDFB] to-[#F6F3EB] shadow-[0_1px_0_rgba(255,255,255,0.92)_inset,0_2px_6px_rgba(20,19,17,0.04)]",
+    tinted:
+      "border-[rgba(20,19,17,0.1)] bg-gradient-to-br from-[#FAF8F3] via-[#F6F3EC] to-[#EFECE3] shadow-[0_1px_0_rgba(255,255,255,0.8)_inset,0_1px_3px_rgba(20,19,17,0.04)]",
+    hero:
+      "border-[#0A3D2E] bg-gradient-to-br from-[#0F5541] via-[#0B3F31] to-[#082E24] text-white shadow-[0_1px_0_rgba(255,255,255,0.14)_inset,0_8px_24px_rgba(11,63,49,0.22)]",
+  }[variant];
+
   return (
     <div
       onMouseMove={handleMove}
       onMouseLeave={spotlight ? () => setCoords(null) : undefined}
       className={cn(
-        "relative rounded-xl border border-[rgba(20,19,17,0.09)] shadow-[0_1px_0_rgba(255,255,255,0.85)_inset,0_1px_2px_rgba(20,19,17,0.04)]",
-        recessed ? "bg-[#FAF8F4]" : "bg-white",
+        "relative overflow-hidden rounded-xl border",
+        surfaceClass,
         beam && "tb-border-beam",
         className
       )}
       {...props}
     >
+      <CardPatternBackdrop pattern={pattern} dark={isHero} />
       {spotlight && coords && (
         <div
           aria-hidden="true"
           className="pointer-events-none absolute inset-0 rounded-[inherit] transition-opacity duration-300"
           style={{
-            background: `radial-gradient(280px circle at ${coords.x}px ${coords.y}px, rgba(13, 92, 70, 0.06), transparent 65%)`,
+            background: isHero
+              ? `radial-gradient(300px circle at ${coords.x}px ${coords.y}px, rgba(244, 215, 153, 0.14), transparent 65%)`
+              : `radial-gradient(280px circle at ${coords.x}px ${coords.y}px, rgba(13, 92, 70, 0.075), transparent 65%)`,
           }}
         />
       )}
-      {children}
+      <div className="relative z-10 h-full">{children}</div>
     </div>
   );
 }
@@ -292,7 +454,17 @@ export interface SelectProps
 }
 
 export const Select = React.forwardRef<HTMLSelectElement, SelectProps>(
-  ({ className, prefixLabel, mono = false, invalid = false, children, ...props }, ref) => {
+  (
+    {
+      className,
+      prefixLabel,
+      mono = false,
+      invalid = false,
+      children,
+      ...props
+    },
+    ref
+  ) => {
     return (
       <div
         className={cn(
@@ -329,7 +501,8 @@ export const Select = React.forwardRef<HTMLSelectElement, SelectProps>(
 Select.displayName = "Select";
 
 /**
- * Motion Primitives inspired Sliding Pill Tabs (zero extra runtime bundle)
+ * Motion Primitives inspired Sliding Pill Tabs.
+ * Uses ResizeObserver + font-ready hook so dynamic badges never misalign on first load.
  */
 export interface SlidingTabItem<T extends string> {
   id: T;
@@ -353,27 +526,39 @@ export function SlidingTabs<T extends string>({
   const btnRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const [pill, setPill] = useState<{ left: number; width: number } | null>(null);
 
-  const measure = () => {
+  const badgeSignature = items.map((i) => `${i.id}:${i.badge ?? ""}`).join("|");
+
+  const measure = useCallback(() => {
     const activeBtn = btnRefs.current[value];
-    const container = containerRef.current;
-    if (!activeBtn || !container) return;
+    if (!activeBtn) return;
     setPill({
       left: activeBtn.offsetLeft,
       width: activeBtn.offsetWidth,
     });
-  };
+  }, [value]);
 
   useLayoutEffect(() => {
     measure();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [value, items.length]);
+  }, [measure, badgeSignature]);
 
   useEffect(() => {
-    const onResize = () => measure();
-    window.addEventListener("resize", onResize);
-    return () => window.removeEventListener("resize", onResize);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [value]);
+    const activeBtn = btnRefs.current[value];
+    const container = containerRef.current;
+    if (!activeBtn || !container) return;
+
+    const ro = new ResizeObserver(() => measure());
+    ro.observe(activeBtn);
+    ro.observe(container);
+
+    if (typeof document !== "undefined" && document.fonts?.ready) {
+      document.fonts.ready.then(() => measure()).catch(() => {});
+    }
+    window.addEventListener("resize", measure);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener("resize", measure);
+    };
+  }, [value, measure, badgeSignature]);
 
   return (
     <div
@@ -387,9 +572,9 @@ export function SlidingTabs<T extends string>({
       {pill && (
         <span
           aria-hidden="true"
-          className="pointer-events-none absolute top-1 bottom-1 rounded-lg bg-white shadow-[0_1px_2px_rgba(20,19,17,0.08),0_0_0_0.5px_rgba(20,19,17,0.06)] transition-[transform,width] duration-250 ease-[cubic-bezier(0.22,1,0.36,1)]"
+          className="pointer-events-none absolute top-1 bottom-1 left-0 rounded-lg bg-white shadow-[0_1px_2px_rgba(20,19,17,0.09),0_0_0_0.5px_rgba(20,19,17,0.06)] transition-[transform,width] duration-250 ease-[cubic-bezier(0.22,1,0.36,1)]"
           style={{
-            transform: `translateX(${pill.left - 4}px)`,
+            transform: `translateX(${pill.left}px)`,
             width: `${pill.width}px`,
           }}
         />
@@ -416,10 +601,10 @@ export function SlidingTabs<T extends string>({
             {item.badge !== undefined && item.badge !== 0 && (
               <span
                 className={cn(
-                  "rounded-full px-1.5 py-0.2 font-mono text-[11px] tabular-nums",
+                  "rounded-full px-1.5 py-0.5 font-mono text-[11px] leading-none tabular-nums",
                   active
                     ? "bg-[#EBF6F2] text-[#0D5C46]"
-                    : "bg-[rgba(20,19,17,0.06)] text-[#7C766E]"
+                    : "bg-[rgba(20,19,17,0.07)] text-[#7C766E]"
                 )}
               >
                 {item.badge}
@@ -428,6 +613,98 @@ export function SlidingTabs<T extends string>({
           </button>
         );
       })}
+    </div>
+  );
+}
+
+/**
+ * Reusable Animated Overlay supporting smooth BOTH open & close transitions
+ * for Modals, Bottom Drawers, and Responsive Detail (Mobile Drawer -> Desktop Modal).
+ */
+export function AnimatedOverlay({
+  open,
+  onClose,
+  ariaLabel,
+  zIndexClass = "z-50",
+  variant = "modal",
+  panelClassName,
+  children,
+}: {
+  open: boolean;
+  onClose: () => void;
+  ariaLabel: string;
+  zIndexClass?: string;
+  variant?: "modal" | "responsive-detail";
+  panelClassName?: string;
+  children: React.ReactNode;
+}) {
+  const [rendered, setRendered] = useState(open);
+  const [visible, setVisible] = useState(false);
+
+  useEffect(() => {
+    if (open) {
+      setRendered(true);
+      const raf = requestAnimationFrame(() => {
+        requestAnimationFrame(() => setVisible(true));
+      });
+      return () => cancelAnimationFrame(raf);
+    } else {
+      setVisible(false);
+      const t = setTimeout(() => setRendered(false), 230);
+      return () => clearTimeout(t);
+    }
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open, onClose]);
+
+  if (!rendered) return null;
+
+  const containerAlign =
+    variant === "responsive-detail"
+      ? "items-end justify-center p-0 lg:items-center lg:p-6"
+      : "items-end justify-center p-0 sm:items-center sm:p-4";
+
+  const panelMotion =
+    variant === "responsive-detail"
+      ? visible
+        ? "translate-y-0 opacity-100 lg:scale-100"
+        : "translate-y-8 opacity-0 lg:translate-y-3 lg:scale-[0.97]"
+      : visible
+        ? "translate-y-0 opacity-100 sm:scale-100"
+        : "translate-y-6 opacity-0 sm:translate-y-2 sm:scale-[0.97]";
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label={ariaLabel}
+      onClick={onClose}
+      className={cn(
+        "fixed inset-0 flex transition-opacity duration-220 ease-[cubic-bezier(0.22,1,0.36,1)]",
+        zIndexClass,
+        containerAlign,
+        visible
+          ? "bg-[#141311]/45 opacity-100 backdrop-blur-[2px]"
+          : "bg-[#141311]/0 opacity-0 backdrop-blur-none"
+      )}
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className={cn(
+          "transition-[transform,opacity] duration-220 ease-[cubic-bezier(0.22,1,0.36,1)]",
+          panelMotion,
+          panelClassName
+        )}
+      >
+        {children}
+      </div>
     </div>
   );
 }

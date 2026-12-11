@@ -47,7 +47,7 @@ export function SplitCostsPanel({
     <div className="space-y-4">
       <div className="grid gap-4 lg:grid-cols-12">
         {/* Members & Net Balances */}
-        <TallyCard spotlight className="p-5 lg:col-span-7">
+        <TallyCard variant="default" pattern="ledger-grid" spotlight className="p-5 lg:col-span-7">
           <div className="flex items-center justify-between gap-2">
             <div>
               <h3 className="text-[14px] font-semibold tracking-[-0.01em] text-[#141311]">
@@ -125,7 +125,7 @@ export function SplitCostsPanel({
         </TallyCard>
 
         {/* Settlement Transfers */}
-        <TallyCard spotlight className="p-5 lg:col-span-5">
+        <TallyCard variant="default" pattern="concentric" spotlight className="p-5 lg:col-span-5">
           <div className="flex items-center justify-between gap-2">
             <div>
               <h3 className="text-[14px] font-semibold tracking-[-0.01em] text-[#141311]">
@@ -171,7 +171,7 @@ export function SplitCostsPanel({
       </div>
 
       {/* Per-Receipt Split Assignment */}
-      <TallyCard className="overflow-hidden">
+      <TallyCard variant="default" pattern="diagonal-weave">
         <div className="border-b border-[rgba(20,19,17,0.08)] bg-[#FAF8F4] px-5 py-3.5">
           <h3 className="text-[14px] font-semibold tracking-[-0.01em] text-[#141311]">
             Receipt assignment

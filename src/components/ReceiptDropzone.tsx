@@ -47,8 +47,9 @@ export function ReceiptDropzone({
 
   return (
     <TallyCard
+      variant="default"
+      pattern="diagonal-weave"
       beam={isBusy}
-      className="overflow-hidden"
       aria-label="Receipt upload"
     >
       <div
@@ -63,44 +64,47 @@ export function ReceiptDropzone({
           handleFiles(e.dataTransfer.files);
         }}
         className={`p-3.5 transition-colors duration-150 sm:p-4 ${
-          dragOver ? "bg-[#EBF6F2]/70" : ""
+          dragOver ? "bg-[#EBF6F2]/80" : ""
         }`}
       >
         <div
-          className={`flex flex-col gap-3.5 rounded-lg border border-dashed px-4 py-3.5 transition-colors duration-150 md:flex-row md:items-center md:justify-between ${
+          className={`flex flex-col gap-3.5 rounded-xl border border-dashed px-4 py-3.5 transition-colors duration-150 lg:flex-row lg:items-center lg:justify-between ${
             dragOver
-              ? "border-[#0D5C46] bg-white/80"
-              : "border-[rgba(20,19,17,0.16)] bg-[#FAF8F4]/70"
+              ? "border-[#0D5C46] bg-white/90"
+              : "border-[rgba(20,19,17,0.16)] bg-white/75 backdrop-blur-[1px]"
           }`}
         >
-          <div className="flex min-w-0 items-start gap-3">
+          <div className="flex min-w-0 items-center gap-3">
             <span
-              className={`mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border transition-colors duration-150 ${
+              className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border transition-colors duration-150 ${
                 dragOver || isBusy
                   ? "border-[#0D5C46]/30 bg-[#EBF6F2] text-[#0D5C46]"
-                  : "border-[rgba(20,19,17,0.1)] bg-white text-[#524E48]"
+                  : "border-[rgba(20,19,17,0.1)] bg-[#FAF8F3] text-[#0D5C46]"
               }`}
             >
               {isBusy ? (
-                <Loader2 className="h-4 w-4 animate-spin" strokeWidth={1.75} />
+                <Loader2 className="h-4 w-4 animate-spin" strokeWidth={1.85} />
               ) : (
-                <FileUp className="h-4 w-4" strokeWidth={1.6} />
+                <FileUp className="h-4 w-4" strokeWidth={1.7} />
               )}
             </span>
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
                 <h2 className="text-[14px] font-semibold tracking-[-0.01em] text-[#141311]">
-                  {isBusy ? "Extracting & converting receipts" : "Drop receipts or invoices"}
+                  {isBusy
+                    ? "Extracting receipts (auto-resumes on reload)"
+                    : "Drop receipts or invoices"}
                 </h2>
                 <Badge variant="mono">JPG · PNG · PDF</Badge>
               </div>
               <p className="mt-0.5 text-[12px] leading-5 text-[#524E48]">
-                Any language or currency. Vision extraction with historical ECB/Frankfurter rates.
+                Multilingual vision extraction with historical ECB/Frankfurter daily &amp; agreed FX rates.
               </p>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          {/* Crisp single-row aligned action bar (never orphans Test duplicate) */}
+          <div className="grid shrink-0 grid-cols-2 gap-2 sm:flex sm:flex-nowrap sm:items-center">
             <input
               ref={inputRef}
               type="file"
@@ -112,10 +116,10 @@ export function ReceiptDropzone({
             <Button
               type="button"
               variant="brand"
-              size="md"
+              size="sm"
               disabled={isBusy}
               onClick={() => inputRef.current?.click()}
-              className="flex-1 sm:flex-none"
+              className="h-9 px-3.5"
             >
               <Upload className="h-3.5 w-3.5" strokeWidth={1.75} />
               Upload files
@@ -124,26 +128,27 @@ export function ReceiptDropzone({
             <Button
               type="button"
               variant="secondary"
-              size="md"
+              size="sm"
               disabled={isBusy}
               onClick={onLoadSamples}
-              className="flex-1 sm:flex-none"
+              className="h-9 px-3.5"
               title="Loads 6 synthetic sample receipts across JPY, EUR PDF, IDR, USD, GBP mismatch, and blurry image"
             >
-              <FileStack className="h-3.5 w-3.5 text-[#524E48]" strokeWidth={1.6} />
+              <FileStack className="h-3.5 w-3.5 text-[#524E48]" strokeWidth={1.65} />
               Load 6 samples
             </Button>
 
             {hasReceipts && (
               <Button
                 type="button"
-                variant="ghost"
-                size="md"
+                variant="secondary"
+                size="sm"
                 disabled={isBusy}
                 onClick={onTestDuplicate}
+                className="col-span-2 h-9 border-dashed px-3 text-[#524E48] hover:text-[#141311] sm:col-span-1"
                 title="Re-upload the first receipt to test duplicate detection"
               >
-                <Copy className="h-3.5 w-3.5" strokeWidth={1.6} />
+                <Copy className="h-3.5 w-3.5" strokeWidth={1.65} />
                 Test duplicate
               </Button>
             )}
@@ -152,7 +157,7 @@ export function ReceiptDropzone({
       </div>
 
       {jobs.length > 0 && (
-        <div className="border-t border-[rgba(20,19,17,0.08)] bg-[#FAF8F4] px-4 py-2.5">
+        <div className="border-t border-[rgba(20,19,17,0.08)] bg-[#FAF8F4]/90 px-4 py-2.5">
           <div className="flex flex-wrap gap-1.5">
             {jobs.map((job) => (
               <div
@@ -174,7 +179,7 @@ export function ReceiptDropzone({
                 </span>
                 <span className="font-mono text-[11px] text-[#7C766E]">
                   {job.stage === "preparing" && "Preparing"}
-                  {job.stage === "extracting" && (job.detail || "Reading")}
+                  {job.stage === "extracting" && (job.detail || "Extracting")}
                   {job.stage === "converting" && "FX lookup"}
                   {job.stage === "done" && (job.detail || "Ready")}
                   {job.stage === "error" && (job.detail || "Failed")}

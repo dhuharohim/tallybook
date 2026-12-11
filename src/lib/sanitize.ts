@@ -25,6 +25,7 @@ const ALLOWED_FX_SOURCES = new Set<FxConversion["source"]>([
   "frankfurter",
   "currency-api",
   "same-currency",
+  "agreed-rate",
 ]);
 
 const SAFE_ID_RE = /^[A-Za-z0-9_-]{1,20}$/;
