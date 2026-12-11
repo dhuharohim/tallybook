@@ -17,6 +17,15 @@ function pruneExpired(now: number) {
   }
 }
 
+export function getClientIp(req: Request): string {
+  const vercelIp = req.headers.get("x-vercel-forwarded-for")?.split(",")[0]?.trim();
+  if (vercelIp) return vercelIp;
+  const realIp = req.headers.get("x-real-ip")?.trim();
+  if (realIp) return realIp;
+  const xff = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim();
+  return xff || "local";
+}
+
 export function checkRateLimit(
   key: string,
   maxRequests = 40,

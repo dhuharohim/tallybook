@@ -49,6 +49,7 @@ interface SampleManifestEntry {
 }
 
 const STORAGE_KEY = "tallybook_state_v1";
+const MAX_BATCH_FILES = 20;
 
 function computeNextReceiptNumber(list: ReceiptRecord[]): number {
   let maxNum = 0;
@@ -69,6 +70,7 @@ export function TallybookApp() {
   const [mobileInspectorOpen, setMobileInspectorOpen] = useState(false);
   const [qaOpen, setQaOpen] = useState(false);
   const [qaStreaming, setQaStreaming] = useState(false);
+  const [chatResetKey, setChatResetKey] = useState(0);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [activeTab, setActiveTab] = useState<ActiveTab>("ledger");
   const [jobs, setJobs] = useState<ProcessingJob[]>([]);
@@ -380,9 +382,16 @@ export function TallybookApp() {
   const processBatch = useCallback(
     async (files: Array<{ file: File; defaultPayer?: string }>) => {
       if (files.length === 0) return;
-      setBanner(null);
+      if (files.length > MAX_BATCH_FILES) {
+        setBanner(
+          `Batch limited to ${MAX_BATCH_FILES} files at a time (${files.length} selected). Upload the remaining files in another batch.`
+        );
+      } else {
+        setBanner(null);
+      }
+      const batch = files.slice(0, MAX_BATCH_FILES);
 
-      const newJobs: ProcessingJob[] = files.map((item, idx) => ({
+      const newJobs: ProcessingJob[] = batch.map((item, idx) => ({
         id: `job-${Date.now()}-${idx}`,
         fileName: item.file.name,
         stage: "preparing",
@@ -541,14 +550,14 @@ export function TallybookApp() {
       const concurrency = 2;
       let cursor = 0;
       const workers = Array.from(
-        { length: Math.min(concurrency, files.length) },
+        { length: Math.min(concurrency, batch.length) },
         async () => {
-          while (cursor < files.length) {
+          while (cursor < batch.length) {
             const i = cursor++;
             await processSingle(
-              files[i].file,
+              batch[i].file,
               newJobs[i].id,
-              files[i].defaultPayer
+              batch[i].defaultPayer
             );
           }
         }
@@ -677,11 +686,18 @@ export function TallybookApp() {
   };
 
   const handleClearAll = () => {
+    for (const timer of fxTimersRef.current.values()) clearTimeout(timer);
+    fxTimersRef.current.clear();
+    fxAbortRef.current?.abort();
+    fxSeqRef.current += 1;
+    setIsRefreshingFx(false);
+    setJobs([]);
     setReceipts([]);
     setSelectedId(null);
     setMobileInspectorOpen(false);
     setMobileMenuOpen(false);
     setBanner(null);
+    setChatResetKey((k) => k + 1);
     counterRef.current = 1;
     thumbnailsRef.current.clear();
     localStorage.removeItem(STORAGE_KEY);
@@ -1129,6 +1145,7 @@ export function TallybookApp() {
             }}
             byokKey={byokKey}
             isActive={qaOpen}
+            resetKey={chatResetKey}
             onClose={() => setQaOpen(false)}
             onStreamingChange={setQaStreaming}
           />

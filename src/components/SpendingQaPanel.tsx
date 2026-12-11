@@ -31,6 +31,7 @@ interface SpendingQaPanelProps {
   onSelectReceipt: (id: string) => void;
   byokKey: string;
   isActive: boolean;
+  resetKey?: number;
   onClose?: () => void;
   onStreamingChange?: (streaming: boolean) => void;
 }
@@ -372,6 +373,7 @@ export function SpendingQaPanel({
   onSelectReceipt,
   byokKey,
   isActive,
+  resetKey = 0,
   onClose,
   onStreamingChange,
 }: SpendingQaPanelProps) {
@@ -429,6 +431,14 @@ export function SpendingQaPanel({
     setMessages,
     error,
   } = useChat({ transport });
+
+  useEffect(() => {
+    if (resetKey === 0) return;
+    stop();
+    setMessages([]);
+    setInput("");
+    setMentionOpen(false);
+  }, [resetKey, stop, setMessages]);
 
   const isStreaming = status === "submitted" || status === "streaming";
 

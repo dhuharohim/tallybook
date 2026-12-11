@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { convertReceiptAmount } from "@/lib/fx";
-import { checkRateLimit } from "@/lib/rate-limit";
+import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
 
 export const maxDuration = 60;
 
@@ -23,10 +23,7 @@ const FxBatchSchema = z.object({
 });
 
 export async function POST(req: NextRequest) {
-  const ip =
-    req.headers.get("x-real-ip") ||
-    req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
-    "local";
+  const ip = getClientIp(req);
   const rl = checkRateLimit(`fx:${ip}`, 60, 60_000);
   if (!rl.allowed) {
     return NextResponse.json(
