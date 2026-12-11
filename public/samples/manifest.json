@@ -1,0 +1,44 @@
+[
+  {
+    "fileName": "01-tokyo-ramen-jpy.png",
+    "url": "/samples/01-tokyo-ramen-jpy.png",
+    "mimeType": "image/png",
+    "label": "Tokyo Ramen (Japanese, JPY)",
+    "defaultPayer": "Alex"
+  },
+  {
+    "fileName": "02-berlin-hotel-eur.pdf",
+    "url": "/samples/02-berlin-hotel-eur.pdf",
+    "mimeType": "application/pdf",
+    "label": "Berlin Hotel Invoice (German PDF, EUR)",
+    "defaultPayer": "Alex"
+  },
+  {
+    "fileName": "03-jakarta-kopi-idr.png",
+    "url": "/samples/03-jakarta-kopi-idr.png",
+    "mimeType": "image/png",
+    "label": "Jakarta Coffee & Lunch (Indonesian, IDR)",
+    "defaultPayer": "Sam"
+  },
+  {
+    "fileName": "04-sf-ride-usd.png",
+    "url": "/samples/04-sf-ride-usd.png",
+    "mimeType": "image/png",
+    "label": "San Francisco Airport Ride (English, USD)",
+    "defaultPayer": "Sam"
+  },
+  {
+    "fileName": "05-london-pub-mismatch-gbp.png",
+    "url": "/samples/05-london-pub-mismatch-gbp.png",
+    "mimeType": "image/png",
+    "label": "London Pub Dinner (GBP, math mismatch + alcohol)",
+    "defaultPayer": "Jordan"
+  },
+  {
+    "fileName": "06-blurry-cropped-receipt.jpg",
+    "url": "/samples/06-blurry-cropped-receipt.jpg",
+    "mimeType": "image/jpeg",
+    "label": "Blurry Cropped Receipt (unreadable test)",
+    "defaultPayer": "Jordan"
+  }
+]
