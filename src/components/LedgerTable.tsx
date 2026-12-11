@@ -1,7 +1,8 @@
 "use client";
 
 import { useState } from "react";
-import { ChevronRight, EyeOff, Search, Trash2 } from "lucide-react";
+import { ChevronRight, EyeOff, Receipt, Search, Trash2 } from "lucide-react";
+import { Badge, Button, Input, TallyCard } from "@/components/ui/primitives";
 import { formatMoney } from "@/lib/fx";
 import { formatFlagLabel } from "@/lib/labels";
 import type { ReceiptRecord } from "@/lib/types";
@@ -38,35 +39,26 @@ function StatusSummary({ receipt }: { receipt: ReceiptRecord }) {
 
   if (receipt.flags.length === 0) {
     return (
-      <span className="inline-flex items-center gap-2 text-[12px] text-[#57534E]">
-        <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#15803D]" />
+      <Badge variant="success" dot>
         <span>Verified</span>
-        <span className="font-mono tabular-nums text-[#78716C]">
-          {Math.round(avgConf * 100)}%
-        </span>
-      </span>
+        <span className="font-mono opacity-80">{Math.round(avgConf * 100)}%</span>
+      </Badge>
     );
   }
 
   const primary = receipt.flags[0];
-  const dotColor =
-    primary.severity === "error" ? "bg-[#DC2626]" : "bg-[#B45309]";
-  const textColor =
-    primary.severity === "error" ? "text-[#B91C1C]" : "text-[#92400E]";
+  const variant = primary.severity === "error" ? "danger" : "warning";
 
   return (
-    <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-      <span
-        title={receipt.flags.map((f) => f.message).join("\n")}
-        className={`inline-flex items-center gap-1.5 text-[12px] font-medium ${textColor}`}
-      >
-        <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${dotColor}`} />
+    <div
+      title={receipt.flags.map((f) => f.message).join("\n")}
+      className="flex flex-wrap items-center gap-1"
+    >
+      <Badge variant={variant} dot>
         {formatFlagLabel(primary.code)}
-      </span>
+      </Badge>
       {receipt.flags.length > 1 && (
-        <span className="font-mono text-[12px] tabular-nums text-[#78716C]">
-          +{receipt.flags.length - 1}
-        </span>
+        <Badge variant="mono">+{receipt.flags.length - 1}</Badge>
       )}
     </div>
   );
@@ -151,10 +143,10 @@ export function LedgerTable({
   ];
 
   return (
-    <div className="rounded-xl border border-[rgba(23,22,20,0.09)] bg-white shadow-[0_1px_2px_rgba(23,22,20,0.04)]">
+    <TallyCard className="overflow-hidden">
       {/* Filter & Search Bar */}
-      <div className="flex flex-col gap-3 border-b border-[rgba(23,22,20,0.08)] p-4 sm:flex-row sm:items-center sm:justify-between">
-        <div className="no-scrollbar -mx-1 flex items-center gap-1 overflow-x-auto px-1 pb-1 sm:pb-0">
+      <div className="flex flex-col gap-3 border-b border-[rgba(20,19,17,0.08)] bg-[#FAF8F4]/70 p-3.5 sm:flex-row sm:items-center sm:justify-between sm:px-4">
+        <div className="no-scrollbar -mx-1 flex items-center gap-1 overflow-x-auto px-1 pb-0.5 sm:pb-0">
           {filterChips.map((chip) => {
             const active = filter === chip.id;
             return (
@@ -162,16 +154,16 @@ export function LedgerTable({
                 key={chip.id}
                 type="button"
                 onClick={() => setFilter(chip.id)}
-                className={`inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-2.5 text-[12px] font-medium transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1B49C8] ${
+                className={`inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 text-[12px] font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0D5C46]/35 ${
                   active
-                    ? "bg-[#171614] text-white"
-                    : "text-[#57534E] hover:bg-[#F6F5F2] hover:text-[#171614]"
+                    ? "border-[#0D5C46]/25 bg-[#0D5C46] text-white shadow-[0_1px_2px_rgba(13,92,70,0.2)]"
+                    : "border-transparent bg-transparent text-[#524E48] hover:border-[rgba(20,19,17,0.08)] hover:bg-white hover:text-[#141311]"
                 }`}
               >
                 <span>{chip.label}</span>
                 <span
-                  className={`font-mono text-[12px] tabular-nums ${
-                    active ? "text-white/75" : "text-[#78716C]"
+                  className={`font-mono text-[11px] tabular-nums ${
+                    active ? "text-white/80" : "text-[#7C766E]"
                   }`}
                 >
                   {chip.count}
@@ -181,38 +173,37 @@ export function LedgerTable({
           })}
         </div>
 
-        <div className="relative w-full sm:w-56">
-          <Search
-            className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-[#78716C]"
-            strokeWidth={1.5}
-          />
-          <input
+        <div className="w-full sm:w-56">
+          <Input
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Filter receipts"
-            className="h-9 w-full rounded-lg border border-[rgba(23,22,20,0.12)] bg-[#F6F5F2] pl-9 pr-3 text-[13px] text-[#171614] placeholder:text-[#78716C] transition-colors duration-150 focus:border-[#1B49C8] focus:bg-white focus:outline-none"
+            placeholder="Filter merchant, ID, currency..."
+            leadingIcon={<Search className="h-3.5 w-3.5" strokeWidth={1.75} />}
           />
         </div>
       </div>
 
       {filtered.length === 0 ? (
-        <div className="px-6 py-12 text-center">
-          <p className="text-[14px] font-medium text-[#171614]">
+        <div className="px-6 py-14 text-center">
+          <div className="mx-auto mb-3 flex h-10 w-10 items-center justify-center rounded-xl border border-[rgba(20,19,17,0.09)] bg-[#FAF8F4] text-[#7C766E]">
+            <Receipt className="h-5 w-5" strokeWidth={1.5} />
+          </div>
+          <p className="text-[14px] font-semibold text-[#141311]">
             {receipts.length === 0
-              ? "No receipts in this ledger"
+              ? "Your expense ledger is empty"
               : "No receipts match this filter"}
           </p>
-          <p className="mt-1 text-[13px] text-[#57534E]">
+          <p className="mx-auto mt-1 max-w-md text-[13px] text-[#524E48]">
             {receipts.length === 0
-              ? "Upload receipts above or load the 6 synthetic samples to test extraction, historical FX, and audit checks"
-              : "Switch back to All to inspect every receipt"}
+              ? "Upload receipt photos or PDFs above, or click Load 6 samples to test multilingual extraction, historical FX, and audit checks."
+              : "Switch back to All or clear your search query to inspect every receipt."}
           </p>
         </div>
       ) : (
         <>
-          {/* Mobile Stacked Receipt List (< md) — Zero horizontal scrolling */}
-          <div className="divide-y divide-[rgba(23,22,20,0.08)] md:hidden">
+          {/* Mobile Stacked Receipt List (< md) */}
+          <div className="divide-y divide-[rgba(20,19,17,0.08)] md:hidden">
             {filtered.map((r) => {
               const isSelected = r.id === selectedId;
               return (
@@ -227,11 +218,13 @@ export function LedgerTable({
                       onSelect(r.id);
                     }
                   }}
-                  className={`flex items-start gap-3 p-4 transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-[#1B49C8] ${
-                    isSelected ? "bg-[#1B49C8]/[0.05]" : "active:bg-[#F6F5F2]"
+                  className={`flex items-start gap-3 p-4 transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-[#0D5C46] ${
+                    isSelected
+                      ? "bg-[#EBF6F2]/55 shadow-[inset_3px_0_0_#0D5C46]"
+                      : "active:bg-[#FAF8F4]"
                   } ${r.excluded ? "opacity-55" : ""}`}
                 >
-                  <div className="h-11 w-11 shrink-0 overflow-hidden rounded-md border border-[rgba(23,22,20,0.1)] bg-[#F6F5F2]">
+                  <div className="h-11 w-11 shrink-0 overflow-hidden rounded-lg border border-[rgba(20,19,17,0.1)] bg-[#F4F2EC]">
                     {r.previewDataUrl && (
                       <img
                         src={r.previewDataUrl}
@@ -244,44 +237,40 @@ export function LedgerTable({
                   <div className="min-w-0 flex-1">
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
-                        <div className="flex items-center gap-2">
-                          <span className="font-mono text-[12px] font-medium text-[#1B49C8]">
+                        <div className="flex items-center gap-1.5">
+                          <span className="font-mono text-[11px] font-semibold text-[#0D5C46]">
                             {r.id}
                           </span>
-                          <span className="truncate text-[14px] font-medium text-[#171614]">
+                          <span className="truncate text-[14px] font-medium text-[#141311]">
                             {r.merchant || (
-                              <span className="text-[#DC2626]">
+                              <span className="text-[#C82829]">
                                 Unreadable receipt
                               </span>
                             )}
                           </span>
                         </div>
-                        <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[12px] text-[#57534E]">
+                        <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[12px] text-[#524E48]">
                           <span className="font-mono tabular-nums">
                             {r.date || "Date missing"}
                           </span>
+                          <span>·</span>
                           <span>{r.category || "Uncategorized"}</span>
-                          {r.sourceLanguage && (
-                            <span className="text-[#78716C]">
-                              {r.sourceLanguage}
-                            </span>
-                          )}
                         </div>
                       </div>
 
                       <div className="shrink-0 text-right">
                         <div
-                          className={`font-mono text-[14px] font-medium tabular-nums ${
+                          className={`font-mono text-[14px] font-semibold tabular-nums ${
                             r.excluded
-                              ? "line-through text-[#78716C]"
-                              : "text-[#171614]"
+                              ? "line-through text-[#7C766E]"
+                              : "text-[#141311]"
                           }`}
                         >
                           {r.fx
                             ? formatMoney(r.fx.convertedTotal, targetCurrency)
                             : "—"}
                         </div>
-                        <div className="font-mono text-[12px] tabular-nums text-[#78716C]">
+                        <div className="font-mono text-[11px] tabular-nums text-[#7C766E]">
                           {r.total !== null
                             ? formatMoney(r.total, r.currency)
                             : "Missing"}
@@ -289,12 +278,12 @@ export function LedgerTable({
                       </div>
                     </div>
 
-                    <div className="mt-2 flex items-center justify-between">
+                    <div className="mt-2.5 flex items-center justify-between gap-2">
                       <StatusSummary receipt={r} />
-                      <div className="flex items-center gap-1 text-[12px] text-[#78716C]">
-                        <span>Inspect</span>
-                        <ChevronRight className="h-4 w-4" strokeWidth={1.5} />
-                      </div>
+                      <span className="inline-flex items-center gap-0.5 text-[12px] font-medium text-[#0D5C46]">
+                        Inspect
+                        <ChevronRight className="h-3.5 w-3.5" strokeWidth={1.75} />
+                      </span>
                     </div>
                   </div>
                 </div>
@@ -302,25 +291,23 @@ export function LedgerTable({
             })}
           </div>
 
-          {/* Desktop Accounting Ledger Table (>= md) */}
+          {/* Desktop Precision Accounting Table (>= md) */}
           <div className="hidden overflow-x-auto md:block">
             <table className="w-full border-collapse text-left">
               <thead>
-                <tr className="border-b border-[rgba(23,22,20,0.08)] bg-[#FAF9F6] text-[12px] font-medium text-[#57534E]">
-                  <th className="py-3 pl-4 pr-3 font-medium">Receipt</th>
-                  <th className="px-3 py-3 font-medium">Date</th>
-                  <th className="px-3 py-3 font-medium">Category</th>
-                  <th className="px-3 py-3 text-right font-medium">Original</th>
-                  <th className="px-3 py-3 text-right font-medium">
+                <tr className="border-b border-[rgba(20,19,17,0.08)] bg-[#FAF8F4] text-[11px] font-semibold uppercase tracking-[0.04em] text-[#7C766E]">
+                  <th className="py-2.5 pl-4 pr-3">Receipt</th>
+                  <th className="px-3 py-2.5">Date</th>
+                  <th className="px-3 py-2.5">Category</th>
+                  <th className="px-3 py-2.5 text-right">Original</th>
+                  <th className="px-3 py-2.5 text-right">
                     Converted ({targetCurrency})
                   </th>
-                  <th className="px-3 py-3 font-medium">Audit</th>
-                  <th className="py-3 pl-2 pr-4 text-right font-medium">
-                    Actions
-                  </th>
+                  <th className="px-3 py-2.5">Status</th>
+                  <th className="py-2.5 pl-2 pr-4 text-right">Actions</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[rgba(23,22,20,0.07)] text-[13px]">
+              <tbody className="divide-y divide-[rgba(20,19,17,0.07)] text-[13px]">
                 {filtered.map((r) => {
                   const isSelected = r.id === selectedId;
                   return (
@@ -334,15 +321,15 @@ export function LedgerTable({
                           onSelect(r.id);
                         }
                       }}
-                      className={`cursor-pointer transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-[#1B49C8] ${
+                      className={`group cursor-pointer transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-[#0D5C46] ${
                         isSelected
-                          ? "bg-[#1B49C8]/[0.05] shadow-[inset_2px_0_0_#1B49C8]"
-                          : "hover:bg-[#FAF9F6]"
+                          ? "bg-[#EBF6F2]/55 shadow-[inset_3px_0_0_#0D5C46]"
+                          : "hover:bg-[#FAF8F4]"
                       } ${r.excluded ? "opacity-55" : ""}`}
                     >
                       <td className="py-3 pl-4 pr-3">
                         <div className="flex items-center gap-3">
-                          <div className="h-9 w-9 shrink-0 overflow-hidden rounded border border-[rgba(23,22,20,0.1)] bg-[#F6F5F2]">
+                          <div className="h-9 w-9 shrink-0 overflow-hidden rounded-lg border border-[rgba(20,19,17,0.1)] bg-[#F4F2EC]">
                             {r.previewDataUrl && (
                               <img
                                 src={r.previewDataUrl}
@@ -352,61 +339,68 @@ export function LedgerTable({
                             )}
                           </div>
                           <div className="min-w-0">
-                            <div className="flex items-center gap-2">
-                              <span className="font-mono text-[12px] font-medium text-[#1B49C8]">
+                            <div className="flex items-center gap-1.5">
+                              <span className="font-mono text-[11px] font-semibold text-[#0D5C46]">
                                 {r.id}
                               </span>
-                              <span className="max-w-[180px] truncate font-medium text-[#171614]">
+                              <span className="max-w-[180px] truncate font-medium text-[#141311]">
                                 {r.merchant || (
-                                  <span className="text-[#DC2626]">
+                                  <span className="text-[#C82829]">
                                     Unreadable receipt
                                   </span>
                                 )}
                               </span>
                             </div>
-                            <div className="mt-0.5 flex items-center gap-2 text-[12px] text-[#78716C]">
-                              <span className="max-w-[150px] truncate">
+                            <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-[#7C766E]">
+                              <span className="max-w-[140px] truncate">
                                 {r.fileName}
                               </span>
                               {r.sourceLanguage && (
-                                <span>{r.sourceLanguage}</span>
+                                <>
+                                  <span>·</span>
+                                  <span>{r.sourceLanguage}</span>
+                                </>
                               )}
                               {r.userEditedFields.length > 0 && (
-                                <span className="text-[#1B49C8]">Edited</span>
+                                <Badge variant="brand" className="px-1.5 py-0 text-[10px]">
+                                  Edited
+                                </Badge>
                               )}
                             </div>
                           </div>
                         </div>
                       </td>
 
-                      <td className="whitespace-nowrap px-3 py-3 font-mono text-[12px] tabular-nums text-[#171614]">
+                      <td className="whitespace-nowrap px-3 py-3 font-mono text-[12px] tabular-nums text-[#141311]">
                         {r.date || (
                           <span className="text-[#B45309]">Missing</span>
                         )}
                       </td>
 
-                      <td className="whitespace-nowrap px-3 py-3 text-[13px] text-[#57534E]">
-                        {r.category || "Unassigned"}
+                      <td className="whitespace-nowrap px-3 py-3">
+                        <Badge variant="neutral">
+                          {r.category || "Unassigned"}
+                        </Badge>
                       </td>
 
-                      <td className="whitespace-nowrap px-3 py-3 text-right font-mono text-[12px] tabular-nums text-[#57534E]">
+                      <td className="whitespace-nowrap px-3 py-3 text-right font-mono text-[12px] tabular-nums text-[#524E48]">
                         {r.total !== null ? (
                           <div>
                             <div>{formatMoney(r.total, r.currency)}</div>
                             {r.fx && r.fx.source !== "same-currency" && (
-                              <div className="text-[11px] text-[#78716C]">
-                                {r.fx.rate.toFixed(4)} on {r.fx.rateDate}
+                              <div className="text-[10px] text-[#7C766E]">
+                                {r.fx.rate.toFixed(4)} · {r.fx.rateDate}
                               </div>
                             )}
                           </div>
                         ) : (
-                          <span className="text-[#DC2626]">Missing</span>
+                          <span className="text-[#C82829]">Missing</span>
                         )}
                       </td>
 
-                      <td className="whitespace-nowrap px-3 py-3 text-right font-mono text-[13px] font-medium tabular-nums text-[#171614]">
+                      <td className="whitespace-nowrap px-3 py-3 text-right font-mono text-[13px] font-semibold tabular-nums text-[#141311]">
                         {r.excluded ? (
-                          <span className="line-through text-[#78716C]">
+                          <span className="line-through text-[#7C766E]">
                             {r.fx
                               ? formatMoney(r.fx.convertedTotal, targetCurrency)
                               : "—"}
@@ -414,7 +408,7 @@ export function LedgerTable({
                         ) : r.fx ? (
                           formatMoney(r.fx.convertedTotal, targetCurrency)
                         ) : (
-                          <span className="text-[#78716C]">—</span>
+                          <span className="text-[#7C766E]">—</span>
                         )}
                       </td>
 
@@ -427,30 +421,30 @@ export function LedgerTable({
                         onClick={(e) => e.stopPropagation()}
                       >
                         <div className="inline-flex items-center gap-1">
-                          <button
+                          <Button
                             type="button"
+                            variant={r.excluded ? "primary" : "ghost"}
+                            size="icon"
                             onClick={() => onToggleExclude(r.id)}
                             title={
                               r.excluded
                                 ? "Include in totals"
                                 : "Exclude from totals"
                             }
-                            className={`inline-flex h-8 w-8 items-center justify-center rounded-md transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#1B49C8] ${
-                              r.excluded
-                                ? "bg-[#171614] text-white"
-                                : "text-[#78716C] hover:bg-[#F6F5F2] hover:text-[#171614]"
-                            }`}
+                            className="h-8 w-8"
                           >
-                            <EyeOff className="h-4 w-4" strokeWidth={1.5} />
-                          </button>
-                          <button
+                            <EyeOff className="h-3.5 w-3.5" strokeWidth={1.65} />
+                          </Button>
+                          <Button
                             type="button"
+                            variant="ghost"
+                            size="icon"
                             onClick={() => onDelete(r.id)}
                             title="Delete receipt"
-                            className="inline-flex h-8 w-8 items-center justify-center rounded-md text-[#78716C] transition-colors duration-150 hover:bg-[#FEF2F2] hover:text-[#DC2626] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#1B49C8]"
+                            className="h-8 w-8 text-[#7C766E] hover:bg-[#FEF2F2] hover:text-[#C82829]"
                           >
-                            <Trash2 className="h-4 w-4" strokeWidth={1.5} />
-                          </button>
+                            <Trash2 className="h-3.5 w-3.5" strokeWidth={1.65} />
+                          </Button>
                         </div>
                       </td>
                     </tr>
@@ -461,6 +455,6 @@ export function LedgerTable({
           </div>
         </>
       )}
-    </div>
+    </TallyCard>
   );
 }

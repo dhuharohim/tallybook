@@ -6,9 +6,11 @@ import {
   Check,
   Copy,
   FileStack,
+  FileUp,
   Loader2,
   Upload,
 } from "lucide-react";
+import { Badge, Button, TallyCard } from "@/components/ui/primitives";
 
 export interface ProcessingJob {
   id: string;
@@ -44,9 +46,10 @@ export function ReceiptDropzone({
   };
 
   return (
-    <section
+    <TallyCard
+      beam={isBusy}
+      className="overflow-hidden"
       aria-label="Receipt upload"
-      className="rounded-xl border border-[rgba(23,22,20,0.09)] bg-white shadow-[0_1px_2px_rgba(23,22,20,0.04)]"
     >
       <div
         onDragOver={(e) => {
@@ -59,89 +62,120 @@ export function ReceiptDropzone({
           setDragOver(false);
           handleFiles(e.dataTransfer.files);
         }}
-        className={`flex flex-col gap-4 rounded-xl p-4 transition-colors duration-150 sm:p-5 md:flex-row md:items-center md:justify-between ${
-          dragOver ? "bg-[#1B49C8]/[0.05] ring-2 ring-inset ring-[#1B49C8]/35" : ""
+        className={`p-3.5 transition-colors duration-150 sm:p-4 ${
+          dragOver ? "bg-[#EBF6F2]/70" : ""
         }`}
       >
-        <div className="min-w-0">
-          <h2 className="text-[15px] font-medium text-[#171614]">
-            Add receipts to this report
-          </h2>
-          <p className="mt-1 text-[13px] leading-5 text-[#57534E]">
-            Drop JPG, PNG, PDF invoices, or screenshots in any language and currency
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <input
-            ref={inputRef}
-            type="file"
-            multiple
-            accept="image/*,application/pdf"
-            className="hidden"
-            onChange={(e) => handleFiles(e.target.files)}
-          />
-          <button
-            type="button"
-            disabled={isBusy}
-            onClick={() => inputRef.current?.click()}
-            className="inline-flex h-10 flex-1 items-center justify-center gap-2 rounded-lg bg-[#1B49C8] px-4 text-[13px] font-medium text-white transition-[background-color,transform] duration-150 hover:bg-[#153BA3] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1B49C8] active:scale-[0.98] disabled:opacity-50 sm:h-9 sm:flex-none"
-          >
-            <Upload className="h-4 w-4" strokeWidth={1.5} />
-            Upload receipts
-          </button>
-
-          <button
-            type="button"
-            disabled={isBusy}
-            onClick={onLoadSamples}
-            className="inline-flex h-10 flex-1 items-center justify-center gap-2 rounded-lg border border-[rgba(23,22,20,0.14)] bg-[#F6F5F2] px-4 text-[13px] font-medium text-[#171614] transition-[background-color,transform] duration-150 hover:bg-[#EFECE6] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1B49C8] active:scale-[0.98] disabled:opacity-50 sm:h-9 sm:flex-none"
-            title="Loads 6 synthetic sample receipts across JPY, EUR PDF, IDR, USD, GBP mismatch, and blurry image"
-          >
-            <FileStack className="h-4 w-4 text-[#57534E]" strokeWidth={1.5} />
-            Load 6 samples
-          </button>
-
-          {hasReceipts && (
-            <button
-              type="button"
-              disabled={isBusy}
-              onClick={onTestDuplicate}
-              className="inline-flex h-10 items-center justify-center gap-2 rounded-lg border border-[rgba(23,22,20,0.1)] bg-white px-3 text-[13px] font-medium text-[#57534E] transition-[background-color,color,transform] duration-150 hover:bg-[#F6F5F2] hover:text-[#171614] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1B49C8] active:scale-[0.98] disabled:opacity-50 sm:h-9"
-              title="Re-upload the first receipt to test duplicate detection"
+        <div
+          className={`flex flex-col gap-3.5 rounded-lg border border-dashed px-4 py-3.5 transition-colors duration-150 md:flex-row md:items-center md:justify-between ${
+            dragOver
+              ? "border-[#0D5C46] bg-white/80"
+              : "border-[rgba(20,19,17,0.16)] bg-[#FAF8F4]/70"
+          }`}
+        >
+          <div className="flex min-w-0 items-start gap-3">
+            <span
+              className={`mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border transition-colors duration-150 ${
+                dragOver || isBusy
+                  ? "border-[#0D5C46]/30 bg-[#EBF6F2] text-[#0D5C46]"
+                  : "border-[rgba(20,19,17,0.1)] bg-white text-[#524E48]"
+              }`}
             >
-              <Copy className="h-4 w-4" strokeWidth={1.5} />
-              Test duplicate
-            </button>
-          )}
+              {isBusy ? (
+                <Loader2 className="h-4 w-4 animate-spin" strokeWidth={1.75} />
+              ) : (
+                <FileUp className="h-4 w-4" strokeWidth={1.6} />
+              )}
+            </span>
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-[14px] font-semibold tracking-[-0.01em] text-[#141311]">
+                  {isBusy ? "Extracting & converting receipts" : "Drop receipts or invoices"}
+                </h2>
+                <Badge variant="mono">JPG · PNG · PDF</Badge>
+              </div>
+              <p className="mt-0.5 text-[12px] leading-5 text-[#524E48]">
+                Any language or currency. Vision extraction with historical ECB/Frankfurter rates.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              ref={inputRef}
+              type="file"
+              multiple
+              accept="image/*,application/pdf"
+              className="hidden"
+              onChange={(e) => handleFiles(e.target.files)}
+            />
+            <Button
+              type="button"
+              variant="brand"
+              size="md"
+              disabled={isBusy}
+              onClick={() => inputRef.current?.click()}
+              className="flex-1 sm:flex-none"
+            >
+              <Upload className="h-3.5 w-3.5" strokeWidth={1.75} />
+              Upload files
+            </Button>
+
+            <Button
+              type="button"
+              variant="secondary"
+              size="md"
+              disabled={isBusy}
+              onClick={onLoadSamples}
+              className="flex-1 sm:flex-none"
+              title="Loads 6 synthetic sample receipts across JPY, EUR PDF, IDR, USD, GBP mismatch, and blurry image"
+            >
+              <FileStack className="h-3.5 w-3.5 text-[#524E48]" strokeWidth={1.6} />
+              Load 6 samples
+            </Button>
+
+            {hasReceipts && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="md"
+                disabled={isBusy}
+                onClick={onTestDuplicate}
+                title="Re-upload the first receipt to test duplicate detection"
+              >
+                <Copy className="h-3.5 w-3.5" strokeWidth={1.6} />
+                Test duplicate
+              </Button>
+            )}
+          </div>
         </div>
       </div>
 
       {jobs.length > 0 && (
-        <div className="border-t border-[rgba(23,22,20,0.08)] bg-[#FAF9F6] px-4 py-3 sm:px-5">
-          <div className="flex flex-wrap gap-2">
+        <div className="border-t border-[rgba(20,19,17,0.08)] bg-[#FAF8F4] px-4 py-2.5">
+          <div className="flex flex-wrap gap-1.5">
             {jobs.map((job) => (
               <div
                 key={job.id}
-                className="inline-flex items-center gap-2 rounded-md border border-[rgba(23,22,20,0.09)] bg-white px-3 py-1.5 text-[12px]"
+                className="inline-flex items-center gap-2 rounded-lg border border-[rgba(20,19,17,0.09)] bg-white px-2.5 py-1 text-[12px] shadow-[0_1px_1px_rgba(20,19,17,0.03)]"
               >
                 {job.stage === "done" ? (
-                  <Check className="h-4 w-4 text-[#15803D]" strokeWidth={1.5} />
+                  <Check className="h-3.5 w-3.5 text-[#117A4B]" strokeWidth={2} />
                 ) : job.stage === "error" ? (
-                  <AlertCircle className="h-4 w-4 text-[#DC2626]" strokeWidth={1.5} />
+                  <AlertCircle className="h-3.5 w-3.5 text-[#C82829]" strokeWidth={1.75} />
                 ) : (
                   <Loader2
-                    className="h-4 w-4 animate-spin text-[#1B49C8]"
-                    strokeWidth={1.5}
+                    className="h-3.5 w-3.5 animate-spin text-[#0D5C46]"
+                    strokeWidth={1.75}
                   />
                 )}
-                <span className="max-w-[160px] truncate font-medium text-[#171614]">
+                <span className="max-w-[150px] truncate font-medium text-[#141311]">
                   {job.fileName}
                 </span>
-                <span className="text-[#78716C]">
+                <span className="font-mono text-[11px] text-[#7C766E]">
                   {job.stage === "preparing" && "Preparing"}
                   {job.stage === "extracting" && (job.detail || "Reading")}
-                  {job.stage === "converting" && "Converting FX"}
+                  {job.stage === "converting" && "FX lookup"}
                   {job.stage === "done" && (job.detail || "Ready")}
                   {job.stage === "error" && (job.detail || "Failed")}
                 </span>
@@ -150,6 +184,6 @@ export function ReceiptDropzone({
           </div>
         </div>
       )}
-    </section>
+    </TallyCard>
   );
 }

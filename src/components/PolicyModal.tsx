@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect } from "react";
-import { KeyRound, X } from "lucide-react";
+import { KeyRound, ShieldCheck, X } from "lucide-react";
+import { Button, Input } from "@/components/ui/primitives";
 import type { SpendingPolicy } from "@/lib/types";
 
 interface PolicyModalProps {
@@ -46,34 +47,46 @@ export function PolicyModal({
       aria-modal="true"
       aria-label="Spending policy and API key"
       onClick={onClose}
-      className="fixed inset-0 z-[60] flex items-end justify-center bg-[#171614]/35 p-0 sm:items-center sm:p-4"
+      className="fixed inset-0 z-[60] flex items-end justify-center bg-[#141311]/40 p-0 backdrop-blur-[2px] sm:items-center sm:p-4"
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="animate-sheet-in w-full max-w-md rounded-t-2xl border border-[rgba(23,22,20,0.12)] bg-white shadow-[0_12px_32px_rgba(23,22,20,0.12)] sm:rounded-2xl"
+        className="animate-sheet-in w-full max-w-md overflow-hidden rounded-t-2xl border border-[rgba(20,19,17,0.14)] bg-white shadow-[0_20px_48px_rgba(20,19,17,0.2)] sm:rounded-2xl"
       >
-        <div className="flex items-center justify-between border-b border-[rgba(23,22,20,0.08)] px-5 py-4">
-          <h2 className="text-[15px] font-medium text-[#171614]">
-            Spending policy and API key
-          </h2>
-          <button
+        <div className="flex items-center justify-between border-b border-[rgba(20,19,17,0.08)] bg-[#FAF8F4] px-5 py-4">
+          <div className="flex items-center gap-2.5">
+            <span className="flex h-8 w-8 items-center justify-center rounded-lg border border-[#0D5C46]/20 bg-[#EBF6F2] text-[#0D5C46]">
+              <ShieldCheck className="h-4 w-4" strokeWidth={1.75} />
+            </span>
+            <div>
+              <h2 className="text-[14px] font-semibold tracking-[-0.01em] text-[#141311]">
+                Spending policy &amp; API key
+              </h2>
+              <p className="text-[11px] text-[#7C766E]">
+                Deterministic rules applied to every receipt in {targetCurrency}
+              </p>
+            </div>
+          </div>
+          <Button
             type="button"
+            variant="ghost"
+            size="icon"
             onClick={onClose}
             aria-label="Close policy dialog"
-            className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-[#57534E] hover:bg-[#F6F5F2] hover:text-[#171614]"
+            className="h-8 w-8"
           >
-            <X className="h-4 w-4" strokeWidth={1.5} />
-          </button>
+            <X className="h-4 w-4" strokeWidth={1.6} />
+          </Button>
         </div>
 
         <div className="max-h-[75dvh] space-y-4 overflow-y-auto p-5 text-[13px]">
-          <label className="flex items-center justify-between gap-4 rounded-lg border border-[rgba(23,22,20,0.08)] bg-[#FAF9F6] px-3.5 py-3">
+          <label className="flex cursor-pointer items-center justify-between gap-4 rounded-xl border border-[rgba(20,19,17,0.09)] bg-[#FAF8F4] px-3.5 py-3">
             <div>
-              <div className="font-medium text-[#171614]">
+              <div className="font-medium text-[#141311]">
                 Enable policy checks
               </div>
-              <div className="text-[12px] text-[#57534E]">
-                Flag receipts that break your rules
+              <div className="text-[12px] text-[#524E48]">
+                Flag receipts that exceed spending limits or restricted items
               </div>
             </div>
             <input
@@ -82,58 +95,64 @@ export function PolicyModal({
               onChange={(e) =>
                 onChangePolicy({ ...policy, enabled: e.target.checked })
               }
-              className="h-4 w-4 accent-[#1B49C8]"
+              className="h-4 w-4 rounded accent-[#0D5C46]"
             />
           </label>
 
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="mb-1.5 block text-[12px] font-medium text-[#57534E]">
-                Max per meal ({targetCurrency})
+              <label className="mb-1.5 block text-[12px] font-medium text-[#524E48]">
+                Max per meal
               </label>
-              <input
+              <Input
                 type="number"
                 min="0"
                 step="any"
+                mono
                 value={policy.maxMealAmount ?? ""}
                 placeholder="No limit"
+                trailingAddon={
+                  <span className="font-mono text-[11px]">{targetCurrency}</span>
+                }
                 onChange={(e) =>
                   onChangePolicy({
                     ...policy,
                     maxMealAmount: parseNonNegative(e.target.value),
                   })
                 }
-                className="h-10 w-full rounded-lg border border-[rgba(23,22,20,0.14)] px-3 font-mono text-[13px] text-[#171614] focus:border-[#1B49C8] focus:outline-none sm:h-9"
               />
             </div>
 
             <div>
-              <label className="mb-1.5 block text-[12px] font-medium text-[#57534E]">
-                Max per receipt ({targetCurrency})
+              <label className="mb-1.5 block text-[12px] font-medium text-[#524E48]">
+                Max per receipt
               </label>
-              <input
+              <Input
                 type="number"
                 min="0"
                 step="any"
+                mono
                 value={policy.maxReceiptAmount ?? ""}
                 placeholder="No limit"
+                trailingAddon={
+                  <span className="font-mono text-[11px]">{targetCurrency}</span>
+                }
                 onChange={(e) =>
                   onChangePolicy({
                     ...policy,
                     maxReceiptAmount: parseNonNegative(e.target.value),
                   })
                 }
-                className="h-10 w-full rounded-lg border border-[rgba(23,22,20,0.14)] px-3 font-mono text-[13px] text-[#171614] focus:border-[#1B49C8] focus:outline-none sm:h-9"
               />
             </div>
           </div>
 
-          <label className="flex items-center justify-between gap-4">
+          <label className="flex cursor-pointer items-center justify-between gap-4 rounded-xl border border-[rgba(20,19,17,0.08)] px-3.5 py-2.5">
             <div>
-              <div className="font-medium text-[#171614]">
+              <div className="font-medium text-[#141311]">
                 Flag alcohol line items
               </div>
-              <div className="text-[12px] text-[#57534E]">
+              <div className="text-[12px] text-[#524E48]">
                 Checks English, Japanese, German, and Indonesian keywords
               </div>
             </div>
@@ -143,56 +162,55 @@ export function PolicyModal({
               onChange={(e) =>
                 onChangePolicy({ ...policy, blockAlcohol: e.target.checked })
               }
-              className="h-4 w-4 accent-[#1B49C8]"
+              className="h-4 w-4 rounded accent-[#0D5C46]"
             />
           </label>
 
           <div>
-            <label className="mb-1.5 block text-[12px] font-medium text-[#57534E]">
-              Require tax line above ({targetCurrency})
+            <label className="mb-1.5 block text-[12px] font-medium text-[#524E48]">
+              Require tax line above
             </label>
-            <input
+            <Input
               type="number"
               min="0"
               step="any"
+              mono
               value={policy.requireTaxAbove ?? ""}
               placeholder="Optional"
+              trailingAddon={
+                <span className="font-mono text-[11px]">{targetCurrency}</span>
+              }
               onChange={(e) =>
                 onChangePolicy({
                   ...policy,
                   requireTaxAbove: parseNonNegative(e.target.value),
                 })
               }
-              className="h-10 w-full rounded-lg border border-[rgba(23,22,20,0.14)] px-3 font-mono text-[13px] text-[#171614] focus:border-[#1B49C8] focus:outline-none sm:h-9"
             />
           </div>
 
-          <div className="border-t border-[rgba(23,22,20,0.08)] pt-4">
-            <div className="mb-1 flex items-center gap-2 font-medium text-[#171614]">
-              <KeyRound className="h-4 w-4 text-[#57534E]" strokeWidth={1.5} />
+          <div className="border-t border-[rgba(20,19,17,0.08)] pt-4">
+            <div className="mb-1 flex items-center gap-2 font-medium text-[#141311]">
+              <KeyRound className="h-3.5 w-3.5 text-[#0D5C46]" strokeWidth={1.75} />
               OpenRouter key override
             </div>
-            <p className="mb-2 text-[12px] text-[#57534E]">
-              Optional. Kept in memory for this session only and never stored
+            <p className="mb-2 text-[12px] text-[#524E48]">
+              Optional. Kept in memory for this session only and never persisted
             </p>
-            <input
+            <Input
               type="password"
+              mono
               value={byokKey}
               onChange={(e) => onChangeByokKey(e.target.value)}
               placeholder="sk-or-v1-..."
-              className="h-10 w-full rounded-lg border border-[rgba(23,22,20,0.14)] px-3 font-mono text-[13px] text-[#171614] focus:border-[#1B49C8] focus:outline-none sm:h-9"
             />
           </div>
         </div>
 
-        <div className="flex justify-end border-t border-[rgba(23,22,20,0.08)] px-5 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
-          <button
-            type="button"
-            onClick={onClose}
-            className="h-9 rounded-lg bg-[#171614] px-4 text-[13px] font-medium text-white transition-colors duration-150 hover:bg-[#2E2C28]"
-          >
-            Done
-          </button>
+        <div className="flex justify-end border-t border-[rgba(20,19,17,0.08)] bg-[#FAF8F4] px-5 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+          <Button type="button" variant="primary" size="md" onClick={onClose}>
+            Save &amp; close
+          </Button>
         </div>
       </div>
     </div>

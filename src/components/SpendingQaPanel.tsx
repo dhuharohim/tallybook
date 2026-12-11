@@ -21,6 +21,7 @@ import {
   Wrench,
   X,
 } from "lucide-react";
+import { Badge, Button, TallyMark } from "@/components/ui/primitives";
 import { formatMoney } from "@/lib/fx";
 import type { QaCitation, ReceiptRecord } from "@/lib/types";
 
@@ -123,8 +124,8 @@ function AnalysisSummary({
     return (
       <div className="mb-2 flex items-center gap-2 text-[12px] text-[#57534E]">
         <Loader2
-          className="h-3.5 w-3.5 animate-spin text-[#1B49C8]"
-          strokeWidth={1.5}
+          className="h-3.5 w-3.5 animate-spin text-[#0D5C46]"
+          strokeWidth={1.75}
         />
         <span>Analyzing ledger ({elapsed}s)…</span>
       </div>
@@ -168,13 +169,13 @@ function AnalysisSummary({
         <span className="flex min-w-0 items-center gap-2">
           {runningTool || isWaitingForAnswer ? (
             <Loader2
-              className="h-3.5 w-3.5 shrink-0 animate-spin text-[#1B49C8]"
-              strokeWidth={1.5}
+              className="h-3.5 w-3.5 shrink-0 animate-spin text-[#0D5C46]"
+              strokeWidth={1.75}
             />
           ) : (
             <span
               className={`h-1.5 w-1.5 shrink-0 rounded-full ${
-                hasError ? "bg-[#DC2626]" : "bg-[#15803D]"
+                hasError ? "bg-[#C82829]" : "bg-[#117A4B]"
               }`}
             />
           )}
@@ -236,13 +237,13 @@ function ToolCallStep({ part }: { part: ToolPartLike }) {
         <div className="flex min-w-0 items-center gap-2">
           {isRunning ? (
             <Loader2
-              className="h-3.5 w-3.5 shrink-0 animate-spin text-[#1B49C8]"
-              strokeWidth={1.5}
+              className="h-3.5 w-3.5 shrink-0 animate-spin text-[#0D5C46]"
+              strokeWidth={1.75}
             />
           ) : (
             <span
               className={`h-1.5 w-1.5 shrink-0 rounded-full ${
-                isError ? "bg-[#DC2626]" : "bg-[#15803D]"
+                isError ? "bg-[#C82829]" : "bg-[#117A4B]"
               }`}
             />
           )}
@@ -519,37 +520,46 @@ export function SpendingQaPanel({
   return (
     <div className="flex h-full flex-col bg-white">
       {/* Drawer Header */}
-      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[rgba(23,22,20,0.08)] px-4 py-3.5">
-        <div className="min-w-0">
-          <h2 className="text-[15px] font-medium text-[#171614]">
-            Spending analyst
-          </h2>
-          <p className="mt-0.5 truncate text-[12px] text-[#57534E]">
-            Tool-backed answers linked to your receipts
-          </p>
+      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[rgba(20,19,17,0.08)] bg-[#FAF8F4] px-4 py-3.5">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <TallyMark className="h-7 w-7" />
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <h2 className="text-[14px] font-semibold tracking-[-0.01em] text-[#141311]">
+                Tally AI Analyst
+              </h2>
+              <Badge variant="brand">Tool-verified</Badge>
+            </div>
+            <p className="mt-0.5 truncate text-[11px] text-[#524E48]">
+              Deterministic ledger lookups linked to your receipts
+            </p>
+          </div>
         </div>
 
         <div className="flex shrink-0 items-center gap-1">
           {messages.length > 0 && (
-            <button
+            <Button
               type="button"
+              variant="secondary"
+              size="xs"
               disabled={isStreaming}
               onClick={() => setMessages([])}
-              className="inline-flex h-8 items-center gap-1 rounded-lg border border-[rgba(23,22,20,0.1)] px-2.5 text-[12px] font-medium text-[#57534E] transition-colors duration-150 hover:bg-[#F6F5F2] hover:text-[#171614] disabled:opacity-45"
             >
-              <Trash2 className="h-3.5 w-3.5" strokeWidth={1.5} />
+              <Trash2 className="h-3.5 w-3.5" strokeWidth={1.6} />
               Clear
-            </button>
+            </Button>
           )}
           {onClose && (
-            <button
+            <Button
               type="button"
+              variant="ghost"
+              size="icon"
               onClick={onClose}
               aria-label="Close spending analyst"
-              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[rgba(23,22,20,0.1)] text-[#57534E] transition-colors duration-150 hover:bg-[#F6F5F2] hover:text-[#171614]"
+              className="h-8 w-8"
             >
-              <X className="h-4 w-4" strokeWidth={1.5} />
-            </button>
+              <X className="h-4 w-4" strokeWidth={1.65} />
+            </Button>
           )}
         </div>
       </div>
@@ -578,7 +588,7 @@ export function SpendingQaPanel({
                       type="button"
                       disabled={isStreaming || receipts.length === 0}
                       onClick={() => handleSubmitText(q)}
-                      className="rounded-lg border border-[rgba(23,22,20,0.1)] bg-[#FAF9F6] px-3.5 py-2.5 text-left text-[13px] leading-5 text-[#171614] transition-colors duration-150 hover:border-[#1B49C8]/40 hover:bg-[#1B49C8]/[0.04] disabled:opacity-45"
+                      className="cursor-pointer rounded-xl border border-[rgba(20,19,17,0.1)] bg-[#FAF8F4] px-3.5 py-2.5 text-left text-[13px] leading-5 text-[#141311] transition-colors duration-150 hover:border-[#0D5C46]/40 hover:bg-[#EBF6F2]/60 disabled:cursor-not-allowed disabled:opacity-45"
                     >
                       {q}
                     </button>
@@ -653,9 +663,9 @@ export function SpendingQaPanel({
                                 key={c.receiptId}
                                 type="button"
                                 onClick={() => onSelectReceipt(c.receiptId)}
-                                className="inline-flex h-8 max-w-full items-center gap-1.5 rounded-md border border-[rgba(23,22,20,0.12)] bg-white px-2.5 text-[12px] font-medium text-[#171614] transition-colors duration-150 hover:border-[#1B49C8] hover:text-[#1B49C8]"
+                                className="inline-flex h-8 max-w-full cursor-pointer items-center gap-1.5 rounded-lg border border-[rgba(20,19,17,0.12)] bg-white px-2.5 text-[12px] font-medium text-[#141311] shadow-[0_1px_1px_rgba(20,19,17,0.03)] transition-colors duration-150 hover:border-[#0D5C46] hover:bg-[#EBF6F2]/50 hover:text-[#0D5C46]"
                               >
-                                <span className="shrink-0 font-mono text-[#1B49C8]">
+                                <span className="shrink-0 font-mono font-semibold text-[#0D5C46]">
                                   {c.receiptId}
                                 </span>
                                 <span className="min-w-0 truncate">
@@ -722,8 +732,8 @@ export function SpendingQaPanel({
               messages[messages.length - 1]?.role === "user" && (
                 <div className="flex items-center gap-2 rounded-xl border border-[rgba(23,22,20,0.08)] bg-[#FAF9F6] px-4 py-3 text-[13px] text-[#57534E]">
                   <Loader2
-                    className="h-4 w-4 animate-spin text-[#1B49C8]"
-                    strokeWidth={1.5}
+                    className="h-4 w-4 animate-spin text-[#0D5C46]"
+                    strokeWidth={1.75}
                   />
                   <span>Thinking and checking ledger tools…</span>
                 </div>
@@ -765,7 +775,7 @@ export function SpendingQaPanel({
                 className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-[12px] transition-colors duration-150 hover:bg-[#F6F5F2]"
               >
                 <span className="min-w-0 truncate">
-                  <span className="font-mono font-medium text-[#1B49C8]">
+                  <span className="font-mono font-semibold text-[#0D5C46]">
                     {r.id}
                   </span>{" "}
                   <span className="text-[#171614]">
@@ -788,7 +798,7 @@ export function SpendingQaPanel({
             e.preventDefault();
             handleSubmitText(input);
           }}
-          className="rounded-xl border border-[rgba(23,22,20,0.14)] bg-[#FAF9F6] transition-colors duration-150 focus-within:border-[#1B49C8] focus-within:bg-white"
+          className="rounded-xl border border-[rgba(20,19,17,0.14)] bg-[#FAF8F4] shadow-[0_1px_2px_rgba(20,19,17,0.03)] transition-[border-color,box-shadow,background-color] duration-150 focus-within:border-[#0D5C46] focus-within:bg-white focus-within:ring-[3px] focus-within:ring-[#0D5C46]/12"
         >
           <textarea
             ref={textareaRef}
@@ -846,7 +856,7 @@ export function SpendingQaPanel({
                 type="submit"
                 disabled={!input.trim() || receipts.length === 0}
                 aria-label="Send message"
-                className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-[#1B49C8] text-white transition-[background-color,transform] duration-150 hover:bg-[#153BA3] active:scale-[0.98] disabled:bg-[#CFCBC3] disabled:text-white"
+                className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg bg-[#0D5C46] text-white shadow-[0_1px_2px_rgba(13,92,70,0.22)] transition-[background-color,transform] duration-150 hover:bg-[#084736] active:scale-[0.98] disabled:cursor-not-allowed disabled:bg-[#CFCBC3] disabled:text-white disabled:shadow-none"
               >
                 <ArrowUp className="h-4 w-4" strokeWidth={1.75} />
               </button>

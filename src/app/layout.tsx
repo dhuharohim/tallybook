@@ -10,7 +10,7 @@ export const metadata: Metadata = {
 export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
-  themeColor: "#F6F5F2",
+  themeColor: "#F4F2EC",
 };
 
 export default function RootLayout({
@@ -29,10 +29,10 @@ export default function RootLayout({
         />
         <link
           rel="stylesheet"
-          href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap"
+          href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap"
         />
       </head>
-      <body className="min-h-screen bg-[#F6F5F2] text-[#171614] font-sans antialiased selection:bg-[#1B49C8]/15 selection:text-[#171614]">
+      <body className="min-h-screen bg-[#F4F2EC] text-[#141311] font-sans antialiased selection:bg-[#0D5C46]/15 selection:text-[#141311]">
         {children}
       </body>
     </html>

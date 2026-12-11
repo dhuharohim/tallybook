@@ -8,20 +8,23 @@
 }
 
 :root {
-  --paper: #f6f5f2;
-  --surface: #ffffff;
-  --raised: #efece6;
-  --ink: #171614;
-  --ink-secondary: #57534e;
-  --ink-muted: #78716c;
-  --hairline: rgba(23, 22, 20, 0.09);
-  --hairline-strong: rgba(23, 22, 20, 0.16);
-  --accent: #1b49c8;
-  --accent-hover: #153ba3;
-  --ok: #15803d;
-  --warn: #b45309;
-  --err: #dc2626;
-  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --tb-paper: #f4f2ec;
+  --tb-surface: #ffffff;
+  --tb-recessed: #faf8f4;
+  --tb-raised: #ebe8e0;
+  --tb-ink: #141311;
+  --tb-ink-secondary: #524e48;
+  --tb-ink-muted: #7c766e;
+  --tb-hairline: rgba(20, 19, 17, 0.09);
+  --tb-hairline-strong: rgba(20, 19, 17, 0.16);
+  --tb-brand: #0d5c46;
+  --tb-brand-hover: #084736;
+  --tb-brand-soft: #ebf6f2;
+  --tb-brass: #b67b2a;
+  --tb-ok: #117a4b;
+  --tb-warn: #b45309;
+  --tb-err: #c82829;
+  --tb-ease: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .tabular-nums {
@@ -37,11 +40,67 @@
   display: none;
 }
 
-/* Signature subtle ledger perforation hairline */
-.receipt-edge {
-  background-image: radial-gradient(circle at 6px 0, var(--paper) 3px, transparent 3.5px);
-  background-size: 12px 6px;
+/* Signature Tallybook archival ledger micro-grid backdrop */
+.bg-ledger-canvas {
+  background-color: var(--tb-paper);
+  background-image: radial-gradient(
+    rgba(20, 19, 17, 0.045) 0.75px,
+    transparent 0.75px
+  );
+  background-size: 18px 18px;
+}
+
+/* Signature serrated receipt paper top edge */
+.receipt-perforation {
+  height: 7px;
+  background-image: radial-gradient(
+    circle at 6px 0,
+    var(--tb-paper) 3.2px,
+    transparent 3.6px
+  );
+  background-size: 12px 7px;
   background-repeat: repeat-x;
+}
+
+/* Magic UI inspired subtle rotating border beam (only for active processing / streaming) */
+@property --beam-angle {
+  syntax: "<angle>";
+  initial-value: 0deg;
+  inherits: false;
+}
+
+@keyframes tb-beam-spin {
+  to {
+    --beam-angle: 360deg;
+  }
+}
+
+.tb-border-beam {
+  position: relative;
+}
+
+.tb-border-beam::before {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  padding: 1.5px;
+  background: conic-gradient(
+    from var(--beam-angle),
+    transparent 0deg,
+    transparent 265deg,
+    rgba(13, 92, 70, 0.25) 300deg,
+    #0d5c46 335deg,
+    rgba(182, 123, 42, 0.6) 352deg,
+    transparent 360deg
+  );
+  -webkit-mask:
+    linear-gradient(#fff 0 0) content-box,
+    linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  pointer-events: none;
+  animation: tb-beam-spin 3.2s linear infinite;
 }
 
 @keyframes sheet-in {
@@ -56,16 +115,17 @@
 }
 
 .animate-sheet-in {
-  animation: sheet-in 240ms var(--ease-out) both;
+  animation: sheet-in 240ms var(--tb-ease) both;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .animate-sheet-in {
+  .animate-sheet-in,
+  .tb-border-beam::before {
     animation: none;
   }
 }
 
-/* Quiet scrollbars */
+/* Quiet archival scrollbars */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
@@ -76,10 +136,10 @@
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(23, 22, 20, 0.18);
+  background: rgba(20, 19, 17, 0.16);
   border-radius: 3px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(23, 22, 20, 0.3);
+  background: rgba(20, 19, 17, 0.28);
 }
