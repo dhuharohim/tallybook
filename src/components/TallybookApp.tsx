@@ -23,6 +23,7 @@ import { computeSplitSettlement } from "@/lib/split";
 import {
   DEFAULT_POLICY,
   SUPPORTED_TARGET_CURRENCIES,
+  defaultPolicyForCurrency,
   type ReceiptRecord,
   type SpendingPolicy,
 } from "@/lib/types";
@@ -50,6 +51,7 @@ export function TallybookApp() {
   const [receipts, setReceipts] = useState<ReceiptRecord[]>([]);
   const [targetCurrency, setTargetCurrency] = useState<string>("USD");
   const [policy, setPolicy] = useState<SpendingPolicy>(DEFAULT_POLICY);
+  const [policyCustomized, setPolicyCustomized] = useState(false);
   const [members, setMembers] = useState<string[]>(["Alex", "Sam", "Jordan"]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [mobileInspectorOpen, setMobileInspectorOpen] = useState(false);
@@ -74,14 +76,28 @@ export function TallybookApp() {
         policy?: SpendingPolicy;
         members?: string[];
       };
+      const restoredCurrency = saved.targetCurrency || "USD";
+      let restoredPolicy = saved.policy || defaultPolicyForCurrency(restoredCurrency);
+      if (
+        restoredCurrency !== "USD" &&
+        restoredPolicy.maxMealAmount === DEFAULT_POLICY.maxMealAmount &&
+        restoredPolicy.maxReceiptAmount === DEFAULT_POLICY.maxReceiptAmount
+      ) {
+        const scaled = defaultPolicyForCurrency(restoredCurrency);
+        restoredPolicy = {
+          ...restoredPolicy,
+          maxMealAmount: scaled.maxMealAmount,
+          maxReceiptAmount: scaled.maxReceiptAmount,
+        };
+      }
       if (saved.targetCurrency) setTargetCurrency(saved.targetCurrency);
-      if (saved.policy) setPolicy(saved.policy);
+      setPolicy(restoredPolicy);
       if (saved.members && saved.members.length > 0) setMembers(saved.members);
       if (saved.receipts && saved.receipts.length > 0) {
         const audited = auditAllReceipts(
           saved.receipts,
-          saved.policy || DEFAULT_POLICY,
-          saved.targetCurrency || "USD"
+          restoredPolicy,
+          restoredCurrency
         );
         setReceipts(audited);
         setSelectedId(audited[0].id);
@@ -189,6 +205,14 @@ export function TallybookApp() {
 
   const handleCurrencyChange = async (nextCurrency: string) => {
     setTargetCurrency(nextCurrency);
+    if (!policyCustomized) {
+      const scaled = defaultPolicyForCurrency(nextCurrency);
+      setPolicy((prev) => ({
+        ...prev,
+        maxMealAmount: scaled.maxMealAmount,
+        maxReceiptAmount: scaled.maxReceiptAmount,
+      }));
+    }
     await refreshFxForItems(receipts, nextCurrency);
   };
 
@@ -761,7 +785,7 @@ export function TallybookApp() {
             {/* Segmented Tab Bar (scrollable cleanly on small phones) */}
             <nav
               aria-label="Report views"
-              className="flex items-center gap-1 overflow-x-auto rounded-xl border border-[rgba(23,22,20,0.09)] bg-white p-1.5 shadow-[0_1px_2px_rgba(23,22,20,0.04)]"
+              className="no-scrollbar flex items-center gap-1 overflow-x-auto rounded-xl border border-[rgba(23,22,20,0.09)] bg-white p-1.5 shadow-[0_1px_2px_rgba(23,22,20,0.04)]"
             >
               {(
                 [
@@ -809,6 +833,7 @@ export function TallybookApp() {
                 members={members}
                 onSelectReceipt={openReceipt}
                 byokKey={byokKey}
+                isActive={activeTab === "qa"}
               />
             </div>
 
@@ -892,7 +917,10 @@ export function TallybookApp() {
         targetCurrency={targetCurrency}
         policy={policy}
         byokKey={byokKey}
-        onChangePolicy={setPolicy}
+        onChangePolicy={(next) => {
+          setPolicyCustomized(true);
+          setPolicy(next);
+        }}
         onChangeByokKey={setByokKey}
         onClose={() => setPolicyOpen(false)}
       />

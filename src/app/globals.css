@@ -28,6 +28,15 @@
   font-variant-numeric: tabular-nums;
 }
 
+.no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
 /* Signature subtle ledger perforation hairline */
 .receipt-edge {
   background-image: radial-gradient(circle at 6px 0, var(--paper) 3px, transparent 3.5px);

@@ -154,7 +154,7 @@ export function LedgerTable({
     <div className="rounded-xl border border-[rgba(23,22,20,0.09)] bg-white shadow-[0_1px_2px_rgba(23,22,20,0.04)]">
       {/* Filter & Search Bar */}
       <div className="flex flex-col gap-3 border-b border-[rgba(23,22,20,0.08)] p-4 sm:flex-row sm:items-center sm:justify-between">
-        <div className="-mx-1 flex items-center gap-1 overflow-x-auto px-1 pb-1 sm:pb-0">
+        <div className="no-scrollbar -mx-1 flex items-center gap-1 overflow-x-auto px-1 pb-1 sm:pb-0">
           {filterChips.map((chip) => {
             const active = filter === chip.id;
             return (

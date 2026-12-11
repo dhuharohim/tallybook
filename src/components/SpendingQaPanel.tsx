@@ -29,6 +29,7 @@ interface SpendingQaPanelProps {
   members: string[];
   onSelectReceipt: (id: string) => void;
   byokKey: string;
+  isActive?: boolean;
 }
 
 const SUGGESTED_QUESTIONS = [
@@ -301,6 +302,7 @@ export function SpendingQaPanel({
   members,
   onSelectReceipt,
   byokKey,
+  isActive = true,
 }: SpendingQaPanelProps) {
   const [input, setInput] = useState("");
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -352,13 +354,19 @@ export function SpendingQaPanel({
       initial: "instant",
     });
 
-  // Auto-resize composer textarea cleanly up to 140px
+  // Auto-resize composer textarea cleanly; guard scrollHeight > 0 so hidden tabs never collapse to 0px
   useEffect(() => {
     const el = textareaRef.current;
-    if (!el) return;
+    if (!el || !isActive) return;
+    if (!input) {
+      el.style.height = "";
+      return;
+    }
     el.style.height = "auto";
-    el.style.height = `${Math.min(el.scrollHeight, 140)}px`;
-  }, [input]);
+    if (el.scrollHeight > 0) {
+      el.style.height = `${Math.max(44, Math.min(el.scrollHeight, 140))}px`;
+    }
+  }, [input, isActive]);
 
   const handleSubmitText = async (raw: string) => {
     const text = raw.trim();
@@ -540,7 +548,7 @@ export function SpendingQaPanel({
                                 key={c.receiptId}
                                 type="button"
                                 onClick={() => onSelectReceipt(c.receiptId)}
-                                className="inline-flex h-8 items-center gap-1.5 rounded-md border border-[rgba(23,22,20,0.12)] bg-white px-2.5 text-[12px] font-medium text-[#171614] transition-colors duration-150 hover:border-[#1B49C8] hover:text-[#1B49C8]"
+                                className="inline-flex h-8 max-w-full items-center gap-1.5 rounded-md border border-[rgba(23,22,20,0.12)] bg-white px-2.5 text-[12px] font-medium text-[#171614] transition-colors duration-150 hover:border-[#1B49C8] hover:text-[#1B49C8]"
                               >
                                 <span className="font-mono text-[#1B49C8]">
                                   {c.receiptId}
@@ -691,7 +699,7 @@ export function SpendingQaPanel({
                 ? "Upload receipts first to ask questions"
                 : "Ask about totals, categories, flags, or @reference a receipt…"
             }
-            className="w-full resize-none bg-transparent px-3.5 pt-3 pb-2 text-[13px] leading-5 text-[#171614] placeholder:text-[#78716C] focus:outline-none disabled:cursor-not-allowed"
+            className="min-h-[44px] w-full resize-none bg-transparent px-3.5 pt-3 pb-2 text-[16px] leading-6 text-[#171614] placeholder:text-[#78716C] focus:outline-none disabled:cursor-not-allowed sm:text-[13px] sm:leading-5"
           />
 
           <div className="flex items-center justify-between gap-2 px-2.5 pb-2.5">

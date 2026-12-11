@@ -129,6 +129,32 @@ export const DEFAULT_POLICY: SpendingPolicy = {
   requireTaxAbove: null,
 };
 
+const CURRENCY_POLICY_SCALE: Record<string, { meal: number; receipt: number }> = {
+  USD: { meal: 60, receipt: 500 },
+  EUR: { meal: 55, receipt: 450 },
+  GBP: { meal: 50, receipt: 400 },
+  SGD: { meal: 80, receipt: 650 },
+  AUD: { meal: 90, receipt: 750 },
+  CAD: { meal: 85, receipt: 700 },
+  INR: { meal: 5000, receipt: 40000 },
+  JPY: { meal: 9000, receipt: 75000 },
+  IDR: { meal: 950000, receipt: 8000000 },
+};
+
+export function defaultPolicyForCurrency(currency: string): SpendingPolicy {
+  const preset = CURRENCY_POLICY_SCALE[currency.toUpperCase()] ?? {
+    meal: 60,
+    receipt: 500,
+  };
+  return {
+    enabled: true,
+    maxMealAmount: preset.meal,
+    maxReceiptAmount: preset.receipt,
+    blockAlcohol: true,
+    requireTaxAbove: null,
+  };
+}
+
 export interface CategoryTotal {
   category: string;
   amount: number;
