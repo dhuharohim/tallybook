@@ -3,8 +3,8 @@
 @source "../../node_modules/streamdown/dist/*.js";
 
 @theme inline {
-  --font-sans: var(--font-sans), "IBM Plex Sans", system-ui, -apple-system, sans-serif;
-  --font-mono: var(--font-mono), "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
+  --font-sans: "IBM Plex Sans", system-ui, -apple-system, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
 }
 
 :root {
