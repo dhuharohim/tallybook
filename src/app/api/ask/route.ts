@@ -1,5 +1,13 @@
-import { NextRequest, NextResponse } from "next/server";
-import { generateText, stepCountIs, tool } from "ai";
+import { NextRequest } from "next/server";
+import {
+  convertToModelMessages,
+  createUIMessageStream,
+  createUIMessageStreamResponse,
+  stepCountIs,
+  streamText,
+  tool,
+  type UIMessage,
+} from "ai";
 import { z } from "zod";
 import { computeReportSummary, filterReceipts } from "@/lib/analytics";
 import { formatMoney, roundCurrency } from "@/lib/fx";
@@ -9,41 +17,27 @@ import {
 } from "@/lib/openrouter";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { computeSplitSettlement } from "@/lib/split";
-import type { QaCitation, ReceiptRecord } from "@/lib/types";
+import type { ReceiptRecord } from "@/lib/types";
 
-export const maxDuration = 45;
+export const maxDuration = 60;
 
-const AskSchema = z.object({
-  question: z.string().min(1).max(600),
+const AskBodySchema = z.object({
+  messages: z.array(z.any()).optional(),
+  question: z.string().optional(),
   targetCurrency: z.string().default("USD"),
   members: z.array(z.string()).default([]),
-  receipts: z.array(z.any()),
+  receipts: z.array(z.any()).default([]),
 });
-
-function buildCitation(r: ReceiptRecord, targetCurrency: string): QaCitation {
-  const amt = r.fx
-    ? formatMoney(r.fx.convertedTotal, targetCurrency)
-    : r.total !== null
-      ? formatMoney(r.total, r.currency)
-      : "Amount missing";
-  return {
-    receiptId: r.id,
-    merchant: r.merchant || r.fileName,
-    date: r.date,
-    amountText: amt,
-  };
-}
 
 function deterministicFallbackAnswer(
   question: string,
   receipts: ReceiptRecord[],
   targetCurrency: string,
   members: string[]
-): { answer: string; citations: QaCitation[]; toolsUsed: string[] } {
+): string {
   const q = question.toLowerCase();
   const summary = computeReportSummary(receipts, targetCurrency);
 
-  // Split / owe query
   if (q.includes("owe") || q.includes("split") || q.includes("settle")) {
     const split = computeSplitSettlement(receipts, members, targetCurrency);
     const lines =
@@ -51,20 +45,13 @@ function deterministicFallbackAnswer(
         ? split.transfers
             .map(
               (t) =>
-                `- ${t.from} owes ${t.to} ${formatMoney(t.amount, targetCurrency)}`
+                `- **${t.from}** owes **${t.to}** ${formatMoney(t.amount, targetCurrency)}`
             )
             .join("\n")
         : "Everyone is already settled up.";
-    return {
-      answer: `Total shared spending across ${summary.includedCount} included receipts is ${formatMoney(split.totalShared, targetCurrency)}.\n${lines}`,
-      citations: receipts
-        .filter((r) => !r.excluded && r.fx)
-        .map((r) => buildCitation(r, targetCurrency)),
-      toolsUsed: ["get_split_settlement (local fallback)"],
-    };
+    return `Total shared spending across ${summary.includedCount} included receipts is **${formatMoney(split.totalShared, targetCurrency)}**.\n\n${lines}`;
   }
 
-  // Flag / duplicate / policy / problem query
   if (
     q.includes("flag") ||
     q.includes("problem") ||
@@ -77,26 +64,17 @@ function deterministicFallbackAnswer(
   ) {
     const flagged = receipts.filter((r) => r.flags.length > 0);
     if (flagged.length === 0) {
-      return {
-        answer: "No flagged issues were found across your current receipts.",
-        citations: [],
-        toolsUsed: ["query_receipts (local fallback)"],
-      };
+      return "No audit or policy flags were found across your current receipts.";
     }
     const details = flagged
       .map(
         (r) =>
-          `- [${r.id}] ${r.merchant || r.fileName}: ${r.flags.map((f) => `${f.code} (${f.message})`).join("; ")}`
+          `- **[${r.id}]** ${r.merchant || r.fileName}: ${r.flags.map((f) => `${f.code} (${f.message})`).join("; ")}`
       )
       .join("\n");
-    return {
-      answer: `Found ${flagged.length} receipt(s) with audit or policy flags:\n${details}`,
-      citations: flagged.map((r) => buildCitation(r, targetCurrency)),
-      toolsUsed: ["query_receipts (local fallback)"],
-    };
+    return `Found **${flagged.length}** receipt(s) with audit or policy flags:\n\n${details}`;
   }
 
-  // Category or month filter
   const categories = [
     "meals",
     "travel",
@@ -128,7 +106,6 @@ function deterministicFallbackAnswer(
     category: matchedCat,
     month: matchedMonth,
   });
-
   const sum = roundCurrency(
     matched.reduce((acc, r) => acc + (r.fx?.convertedTotal ?? 0), 0),
     targetCurrency
@@ -137,56 +114,63 @@ function deterministicFallbackAnswer(
   if (matchedCat || matchedMonth) {
     const scope = [matchedCat, matchedMonth].filter(Boolean).join(" in ");
     if (matched.length === 0) {
-      return {
-        answer: `No included receipts matched "${scope}". Total is ${formatMoney(0, targetCurrency)}.`,
-        citations: [],
-        toolsUsed: ["query_receipts (local fallback)"],
-      };
+      return `No included receipts matched **${scope}**. Total is **${formatMoney(0, targetCurrency)}**.`;
     }
     const list = matched
       .map(
         (r) =>
-          `- [${r.id}] ${r.merchant || r.fileName} (${r.date || "no date"}): ${formatMoney(r.fx?.convertedTotal ?? null, targetCurrency)}`
+          `- **[${r.id}]** ${r.merchant || r.fileName} (${r.date || "no date"}): **${formatMoney(r.fx?.convertedTotal ?? null, targetCurrency)}**`
       )
       .join("\n");
-    return {
-      answer: `Total spending for ${scope} is ${formatMoney(sum, targetCurrency)} across ${matched.length} receipt(s):\n${list}`,
-      citations: matched.map((r) => buildCitation(r, targetCurrency)),
-      toolsUsed: ["query_receipts (local fallback)"],
-    };
+    return `Total spending for **${scope}** is **${formatMoney(sum, targetCurrency)}** across ${matched.length} receipt(s):\n\n${list}`;
   }
 
-  // General summary
   const catSummary = summary.categories
-    .map((c) => `${c.category}: ${formatMoney(c.amount, targetCurrency)} (${c.count})`)
-    .join(", ");
-  return {
-    answer: `Across ${summary.includedCount} included receipt(s), total spending is ${formatMoney(summary.totalConverted, targetCurrency)} (tax: ${formatMoney(summary.totalTaxConverted, targetCurrency)}). Breakdown: ${catSummary || "none"}.`,
-    citations: receipts
-      .filter((r) => !r.excluded)
-      .map((r) => buildCitation(r, targetCurrency)),
-    toolsUsed: ["get_spending_summary (local fallback)"],
-  };
+    .map(
+      (c) =>
+        `- **${c.category}:** ${formatMoney(c.amount, targetCurrency)} (${c.count} receipts, ${c.sharePct}%)`
+    )
+    .join("\n");
+
+  return `Across **${summary.includedCount}** included receipt(s), total spending is **${formatMoney(summary.totalConverted, targetCurrency)}** (tax: ${formatMoney(summary.totalTaxConverted, targetCurrency)}).\n\n${catSummary}`;
+}
+
+function extractLastUserText(messages: UIMessage[], fallbackQuestion?: string): string {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i];
+    if (m.role !== "user") continue;
+    if (Array.isArray(m.parts)) {
+      const text = m.parts
+        .filter((p): p is { type: "text"; text: string } => p.type === "text")
+        .map((p) => p.text)
+        .join(" ")
+        .trim();
+      if (text) return text;
+    }
+  }
+  return fallbackQuestion?.trim() || "";
 }
 
 export async function POST(req: NextRequest) {
   const ip =
     req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "local";
-  const rl = checkRateLimit(`ask:${ip}`, 40, 60_000);
+  const rl = checkRateLimit(`ask:${ip}`, 45, 60_000);
   if (!rl.allowed) {
-    return NextResponse.json(
-      { error: `Rate limit reached. Retry in ${rl.resetInSec}s.` },
-      { status: 429 }
+    return new Response(
+      JSON.stringify({
+        error: `Rate limit reached. Retry in ${rl.resetInSec}s.`,
+      }),
+      { status: 429, headers: { "Content-Type": "application/json" } }
     );
   }
 
-  let body: z.infer<typeof AskSchema>;
+  let body: z.infer<typeof AskBodySchema>;
   try {
-    body = AskSchema.parse(await req.json());
+    body = AskBodySchema.parse(await req.json());
   } catch (err) {
-    return NextResponse.json(
-      { error: "Invalid question payload", details: String(err) },
-      { status: 400 }
+    return new Response(
+      JSON.stringify({ error: "Invalid request body", details: String(err) }),
+      { status: 400, headers: { "Content-Type": "application/json" } }
     );
   }
 
@@ -194,31 +178,37 @@ export async function POST(req: NextRequest) {
   const targetCurrency = body.targetCurrency.toUpperCase();
   const members = body.members;
 
+  const uiMessages: UIMessage[] =
+    body.messages && body.messages.length > 0
+      ? (body.messages as UIMessage[])
+      : body.question
+        ? [
+            {
+              id: "q-1",
+              role: "user",
+              parts: [{ type: "text", text: body.question }],
+            },
+          ]
+        : [];
+
+  const lastQuestion = extractLastUserText(uiMessages, body.question);
+
   if (receipts.length === 0) {
-    return NextResponse.json({
-      answer:
-        "No receipts are loaded yet. Upload receipts or load the sample pack first, then ask about totals, categories, flags, or cost splits.",
-      citations: [],
-      toolsUsed: [],
-      modelUsed: "local",
+    const stream = createUIMessageStream({
+      execute: ({ writer }) => {
+        const id = "empty-1";
+        writer.write({ type: "text-start", id });
+        writer.write({
+          type: "text-delta",
+          id,
+          delta:
+            "No receipts are loaded yet. Upload receipts or click **Load 6 samples** first, then ask about totals, categories, flags, or cost splits.",
+        });
+        writer.write({ type: "text-end", id });
+      },
     });
+    return createUIMessageStreamResponse({ stream });
   }
-
-  let openrouter;
-  try {
-    openrouter = resolveOpenRouterClient(req.headers.get("x-openrouter-key"));
-  } catch {
-    const fallback = deterministicFallbackAnswer(
-      body.question,
-      receipts,
-      targetCurrency,
-      members
-    );
-    return NextResponse.json({ ...fallback, modelUsed: "deterministic-fallback" });
-  }
-
-  const citedIds = new Set<string>();
-  const toolsUsed = new Set<string>();
 
   const tools = {
     query_receipts: tool({
@@ -242,9 +232,7 @@ export async function POST(req: NextRequest) {
         includeExcluded: z.boolean().optional(),
       }),
       execute: async (args) => {
-        toolsUsed.add("query_receipts");
         const matched = filterReceipts(receipts, args);
-        for (const r of matched) citedIds.add(r.id);
         const totalConverted = roundCurrency(
           matched.reduce((s, r) => s + (r.fx?.convertedTotal ?? 0), 0),
           targetCurrency
@@ -280,99 +268,113 @@ export async function POST(req: NextRequest) {
       description:
         "Get exact overall spending totals, category breakdown, weekly totals, and audit flag counts.",
       inputSchema: z.object({}),
-      execute: async () => {
-        toolsUsed.add("get_spending_summary");
-        const summary = computeReportSummary(receipts, targetCurrency);
-        for (const r of receipts) {
-          if (!r.excluded) citedIds.add(r.id);
-        }
-        return summary;
-      },
+      execute: async () => computeReportSummary(receipts, targetCurrency),
     }),
 
     get_split_settlement: tool({
       description:
         "Calculate who owes whom across team members based on paidBy and splitAmong assignments.",
       inputSchema: z.object({}),
-      execute: async () => {
-        toolsUsed.add("get_split_settlement");
-        for (const r of receipts) {
-          if (!r.excluded && r.fx) citedIds.add(r.id);
-        }
-        return computeSplitSettlement(receipts, members, targetCurrency);
-      },
+      execute: async () =>
+        computeSplitSettlement(receipts, members, targetCurrency),
     }),
   };
 
   const receiptIndex = receipts
     .map(
       (r) =>
-        `${r.id}: ${r.merchant || r.fileName} | date=${r.date || "missing"} | cat=${r.category || "none"} | orig=${r.total ?? "null"} ${r.currency || ""} | conv=${r.fx?.convertedTotal ?? "null"} ${targetCurrency} | excluded=${r.excluded} | flags=${r.flags.map((f) => f.code).join(",") || "none"}`
+        `${r.id}: ${r.merchant || r.fileName} | date=${r.date || "missing"} | cat=${r.category || "none"} | orig=${r.total ?? "null"} ${r.currency || ""} | conv=${r.fx?.convertedTotal ?? "null"} ${targetCurrency} | paidBy=${r.paidBy} | excluded=${r.excluded} | flags=${r.flags.map((f) => f.code).join(",") || "none"}`
     )
     .join("\n");
 
-  const systemPrompt = `You are Tallybook's expense analyst. Answer the user's question about their receipts accurately and concisely.
+  const systemPrompt = `You are Tallybook's expense analyst. Answer the user's questions about their receipts accurately and concisely using Markdown (short paragraphs, bullet lists, or compact tables when comparing items).
+
 RULES:
-1. Always call one of the provided tools to compute sums, filtered lists, flag summaries, or split settlements. NEVER do mental arithmetic when a tool can compute the exact total.
+1. Always call one of the provided tools to compute sums, filtered lists, flag summaries, or split settlements. Never do mental arithmetic when a tool can compute the exact total.
 2. Always reference specific receipt IDs in square brackets (e.g. [R-01], [R-03]) for every receipt supporting your answer.
-3. If no receipts match the question, state that clearly instead of guessing.
-4. Report amounts in ${targetCurrency} (and mention original currency when helpful).
-5. Format your answer in concise plain prose and short bullet points; do not use Markdown tables.
+3. If no receipts match the question, say so clearly instead of guessing.
+4. Report converted amounts in ${targetCurrency} and mention original currency + FX date when helpful.
 
 Current ledger overview:
 ${receiptIndex}`;
 
-  const models = getChatModelChain();
+  const modelMessages = await convertToModelMessages(uiMessages);
 
-  for (const modelId of models) {
-    try {
-      citedIds.clear();
-      toolsUsed.clear();
-      const result = await generateText({
-        model: openrouter.chat(modelId),
-        system: systemPrompt,
-        prompt: body.question,
-        tools,
-        stopWhen: stepCountIs(4),
-        temperature: 0,
-        maxOutputTokens: 900,
-      });
-
-      const answer = result.text.trim();
-      if (!answer) continue;
-
-      // Collect receipt IDs explicitly mentioned in the answer (preferred) or returned by tools
-      const mentioned = Array.from(answer.matchAll(/\b(R-\d{2,})\b/g)).map(
-        (m) => m[1]
-      );
-      const finalIds =
-        mentioned.length > 0 ? Array.from(new Set(mentioned)) : Array.from(citedIds);
-
-      const citations = finalIds
-        .map((id) => receipts.find((r) => r.id === id))
-        .filter((r): r is ReceiptRecord => Boolean(r))
-        .map((r) => buildCitation(r, targetCurrency));
-
-      return NextResponse.json({
-        answer,
-        citations,
-        toolsUsed: Array.from(toolsUsed),
-        modelUsed: modelId,
-      });
-    } catch {
-      // Try next model in fallback chain
-    }
+  let openrouter: ReturnType<typeof resolveOpenRouterClient> | null = null;
+  try {
+    openrouter = resolveOpenRouterClient(req.headers.get("x-openrouter-key"));
+  } catch {
+    openrouter = null;
   }
 
-  // Graceful fallback when all remote models fail or rate-limit
-  const fallback = deterministicFallbackAnswer(
-    body.question,
-    receipts,
-    targetCurrency,
-    members
-  );
-  return NextResponse.json({
-    ...fallback,
-    modelUsed: "deterministic-fallback",
+  const stream = createUIMessageStream({
+    originalMessages: uiMessages,
+    execute: async ({ writer }) => {
+      if (openrouter) {
+        const models = getChatModelChain();
+
+        for (const modelId of models) {
+          try {
+            const result = streamText({
+              model: openrouter.chat(modelId),
+              system: systemPrompt,
+              messages: modelMessages,
+              tools,
+              stopWhen: stepCountIs(5),
+              temperature: 0,
+              maxOutputTokens: 1200,
+            });
+
+            const uiStream = result.toUIMessageStream({
+              sendReasoning: true,
+              sendStart: false,
+            });
+            const reader = uiStream.getReader();
+            let emittedAnyContent = false;
+            let failedBeforeContent = false;
+
+            while (true) {
+              const { done, value } = await reader.read();
+              if (done) break;
+              if (value.type === "error") {
+                if (!emittedAnyContent) {
+                  failedBeforeContent = true;
+                  break;
+                }
+              }
+              if (
+                value.type === "text-delta" ||
+                value.type === "reasoning-delta" ||
+                value.type === "tool-input-start" ||
+                value.type === "tool-input-available"
+              ) {
+                emittedAnyContent = true;
+              }
+              writer.write(value);
+            }
+
+            if (emittedAnyContent && !failedBeforeContent) {
+              return;
+            }
+          } catch {
+            // Try next model in OpenRouter fallback chain
+          }
+        }
+      }
+
+      // Deterministic local fallback if every remote model is rate-limited or offline
+      const fallbackText = deterministicFallbackAnswer(
+        lastQuestion,
+        receipts,
+        targetCurrency,
+        members
+      );
+      const id = `fallback-${Date.now()}`;
+      writer.write({ type: "text-start", id });
+      writer.write({ type: "text-delta", id, delta: fallbackText });
+      writer.write({ type: "text-end", id });
+    },
   });
+
+  return createUIMessageStreamResponse({ stream });
 }

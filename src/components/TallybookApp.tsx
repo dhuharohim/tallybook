@@ -23,7 +23,6 @@ import { computeSplitSettlement } from "@/lib/split";
 import {
   DEFAULT_POLICY,
   SUPPORTED_TARGET_CURRENCIES,
-  type QaMessage,
   type ReceiptRecord,
   type SpendingPolicy,
 } from "@/lib/types";
@@ -57,7 +56,6 @@ export function TallybookApp() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [activeTab, setActiveTab] = useState<ActiveTab>("ledger");
   const [jobs, setJobs] = useState<ProcessingJob[]>([]);
-  const [qaMessages, setQaMessages] = useState<QaMessage[]>([]);
   const [policyOpen, setPolicyOpen] = useState(false);
   const [byokKey, setByokKey] = useState("");
   const [isRefreshingFx, setIsRefreshingFx] = useState(false);
@@ -473,7 +471,6 @@ export function TallybookApp() {
     setSelectedId(null);
     setMobileInspectorOpen(false);
     setMobileMenuOpen(false);
-    setQaMessages([]);
     setBanner(null);
     counterRef.current = 1;
     localStorage.removeItem(STORAGE_KEY);
@@ -805,19 +802,15 @@ export function TallybookApp() {
               />
             )}
 
-            {activeTab === "qa" && (
+            <div className={activeTab === "qa" ? "block" : "hidden"}>
               <SpendingQaPanel
                 receipts={auditedReceipts}
                 targetCurrency={targetCurrency}
                 members={members}
-                messages={qaMessages}
-                onAddMessage={(msg) =>
-                  setQaMessages((prev) => [...prev, msg])
-                }
                 onSelectReceipt={openReceipt}
                 byokKey={byokKey}
               />
-            )}
+            </div>
 
             {activeTab === "charts" && <SpendingCharts summary={summary} />}
 

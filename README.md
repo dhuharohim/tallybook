@@ -84,7 +84,7 @@ Open [http://localhost:3000](http://localhost:3000).
 ## Libraries, APIs & AI Coding Assistants Used
 
 - **Framework & UI:** Next.js 15 (App Router), React 19, TypeScript, Tailwind CSS v4, Lucide Icons, Recharts
-- **AI & OCR:** Vercel AI SDK (`ai`), `@openrouter/ai-sdk-provider`, OpenRouter free vision & chat models, Zod, `pdfjs-dist`, `tesseract.js`
+- **AI & Streaming UI:** Vercel AI SDK (`ai`, `@ai-sdk/react`), `@openrouter/ai-sdk-provider`, `streamdown` (streaming Markdown + animations), `use-stick-to-bottom`, OpenRouter free vision & chat models, Zod, `pdfjs-dist`, `tesseract.js`
 - **External APIs:** [OpenRouter API](https://openrouter.ai/), [Frankfurter Historical FX API](https://frankfurter.dev/), [fawazahmed0/currency-api](https://github.com/fawazahmed0/currency-api) (fallback)
 - **Export & Testing:** `jspdf`, `jspdf-autotable`, Vitest
 - **AI Coding Assistants:** Built with Antigravity / T3 Code AI coding assistant for scaffolding, TypeScript domain logic, API route implementation, UI components, and test verification, with manual architectural direction, live model benchmarking, and end-to-end QA.
