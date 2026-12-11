@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { ArrowUpRight, Loader2, MessageSquareText, Send, Wrench } from "lucide-react";
+import { ArrowUpRight, Loader2, Send, Wrench } from "lucide-react";
 import type { QaMessage, ReceiptRecord } from "@/lib/types";
 
 interface SpendingQaPanelProps {
@@ -55,7 +55,6 @@ export function SpendingQaPanel({
       };
       if (byokKey.trim()) headers["x-openrouter-key"] = byokKey.trim();
 
-      // Strip previewDataUrl before posting to keep payload tiny and fast
       const compactReceipts = receipts.map((r) => ({
         ...r,
         previewDataUrl: "",
@@ -94,26 +93,23 @@ export function SpendingQaPanel({
   };
 
   return (
-    <div className="flex flex-col rounded-xl border border-[#E2E6EE] bg-white">
-      <div className="border-b border-[#E2E6EE] px-4 py-3">
-        <div className="flex items-center gap-2">
-          <MessageSquareText className="h-4 w-4 text-[#1E4FD8]" />
-          <h3 className="text-sm font-semibold text-[#141923]">
-            Ask about your spending
-          </h3>
-        </div>
-        <p className="mt-0.5 text-xs text-[#5A6475]">
-          Answers use deterministic query tools over your ledger and link every claim back to the source receipt.
+    <div className="flex flex-col rounded-xl border border-[rgba(23,22,20,0.09)] bg-white shadow-[0_1px_2px_rgba(23,22,20,0.04)]">
+      <div className="border-b border-[rgba(23,22,20,0.08)] p-4 sm:p-5">
+        <h3 className="text-[15px] font-medium text-[#171614]">
+          Ask about this report
+        </h3>
+        <p className="mt-1 text-[13px] text-[#57534E]">
+          Queries run deterministic calculations over your ledger and link each answer to the receipts behind it
         </p>
 
-        <div className="mt-3 flex flex-wrap gap-1.5">
+        <div className="mt-3 flex flex-wrap gap-2">
           {SUGGESTED_QUESTIONS.map((q) => (
             <button
               key={q}
               type="button"
               disabled={loading || receipts.length === 0}
               onClick={() => askQuestion(q)}
-              className="rounded-md border border-[#E2E6EE] bg-[#F7F8FA] px-2.5 py-1 text-left text-[11px] text-[#141923] transition hover:border-[#1E4FD8]/40 hover:bg-[#1E4FD8]/[0.05] disabled:opacity-50"
+              className="rounded-lg border border-[rgba(23,22,20,0.1)] bg-[#F6F5F2] px-3 py-1.5 text-left text-[12px] text-[#171614] transition-colors duration-150 hover:border-[#1B49C8]/40 hover:bg-[#1B49C8]/[0.05] disabled:opacity-50"
             >
               {q}
             </button>
@@ -121,44 +117,48 @@ export function SpendingQaPanel({
         </div>
       </div>
 
-      <div className="max-h-[420px] min-h-[220px] space-y-3 overflow-y-auto p-4">
+      <div className="max-h-[420px] min-h-[220px] space-y-3 overflow-y-auto p-4 sm:p-5">
         {messages.length === 0 ? (
-          <div className="py-10 text-center text-xs text-[#5A6475]">
+          <div className="py-10 text-center text-[13px] text-[#57534E]">
             {receipts.length === 0
-              ? "Load the sample pack or upload receipts to start asking questions."
-              : "Pick a suggested question above or type your own below."}
+              ? "Load the 6 samples or upload receipts to start asking questions"
+              : "Pick a suggested question above or type your own below"}
           </div>
         ) : (
           messages.map((m) => (
             <div
               key={m.id}
-              className={`rounded-lg p-3 text-xs ${
+              className={`rounded-lg p-3.5 text-[13px] ${
                 m.role === "user"
-                  ? "ml-8 bg-[#141923] text-white"
-                  : "mr-4 border border-[#E2E6EE] bg-[#F9FAFC] text-[#141923]"
+                  ? "ml-6 bg-[#171614] text-white sm:ml-12"
+                  : "mr-2 border border-[rgba(23,22,20,0.09)] bg-[#FAF9F6] text-[#171614] sm:mr-8"
               }`}
             >
-              <div className="whitespace-pre-wrap leading-relaxed">{m.content}</div>
+              <div className="whitespace-pre-wrap leading-6">{m.content}</div>
 
               {m.role === "assistant" && m.citations && m.citations.length > 0 && (
-                <div className="mt-2.5 border-t border-[#E2E6EE] pt-2">
-                  <div className="mb-1.5 text-[10px] font-medium text-[#5A6475]">
-                    Supporting receipts (click to inspect):
+                <div className="mt-3 border-t border-[rgba(23,22,20,0.08)] pt-3">
+                  <div className="mb-2 text-[12px] text-[#57534E]">
+                    Supporting receipts
                   </div>
-                  <div className="flex flex-wrap gap-1.5">
+                  <div className="flex flex-wrap gap-2">
                     {m.citations.map((c) => (
                       <button
                         key={c.receiptId}
                         type="button"
                         onClick={() => onSelectReceipt(c.receiptId)}
-                        className="inline-flex items-center gap-1 rounded-md border border-[#1E4FD8]/25 bg-white px-2 py-1 text-[11px] font-medium text-[#1E4FD8] transition hover:bg-[#1E4FD8] hover:text-white"
+                        className="inline-flex h-8 items-center gap-1.5 rounded-md border border-[rgba(23,22,20,0.12)] bg-white px-2.5 text-[12px] font-medium text-[#171614] transition-colors duration-150 hover:border-[#1B49C8] hover:text-[#1B49C8]"
                       >
-                        <span className="font-mono">{c.receiptId}</span>
-                        <span className="max-w-[140px] truncate">{c.merchant}</span>
-                        <span className="font-mono tabular-nums opacity-80">
+                        <span className="font-mono text-[#1B49C8]">
+                          {c.receiptId}
+                        </span>
+                        <span className="max-w-[140px] truncate">
+                          {c.merchant}
+                        </span>
+                        <span className="font-mono tabular-nums text-[#57534E]">
                           {c.amountText}
                         </span>
-                        <ArrowUpRight className="h-3 w-3" />
+                        <ArrowUpRight className="h-4 w-4 text-[#78716C]" strokeWidth={1.5} />
                       </button>
                     ))}
                   </div>
@@ -167,16 +167,14 @@ export function SpendingQaPanel({
 
               {m.role === "assistant" &&
                 ((m.toolsUsed && m.toolsUsed.length > 0) || m.modelUsed) && (
-                  <div className="mt-2 flex flex-wrap items-center gap-2 text-[10px] text-[#8A94A6]">
+                  <div className="mt-2.5 flex flex-wrap items-center gap-3 font-mono text-[11px] text-[#78716C]">
                     {m.toolsUsed && m.toolsUsed.length > 0 && (
-                      <span className="inline-flex items-center gap-1 font-mono">
-                        <Wrench className="h-2.5 w-2.5" />
+                      <span className="inline-flex items-center gap-1">
+                        <Wrench className="h-3.5 w-3.5" strokeWidth={1.5} />
                         {m.toolsUsed.join(", ")}
                       </span>
                     )}
-                    {m.modelUsed && (
-                      <span className="font-mono">{m.modelUsed}</span>
-                    )}
+                    {m.modelUsed && <span>{m.modelUsed}</span>}
                   </div>
                 )}
             </div>
@@ -184,13 +182,16 @@ export function SpendingQaPanel({
         )}
 
         {loading && (
-          <div className="flex items-center gap-2 text-xs text-[#5A6475]">
-            <Loader2 className="h-3.5 w-3.5 animate-spin text-[#1E4FD8]" />
-            Running ledger query tools…
+          <div className="flex items-center gap-2 text-[13px] text-[#57534E]">
+            <Loader2
+              className="h-4 w-4 animate-spin text-[#1B49C8]"
+              strokeWidth={1.5}
+            />
+            Querying ledger totals
           </div>
         )}
         {error && (
-          <div className="rounded-md border border-[#FECACA] bg-[#FEF2F2] px-3 py-2 text-xs text-[#B91C1C]">
+          <div className="rounded-lg border border-[#DC2626]/20 bg-[#FEF2F2] px-3 py-2 text-[13px] text-[#991B1B]">
             {error}
           </div>
         )}
@@ -201,22 +202,22 @@ export function SpendingQaPanel({
           e.preventDefault();
           askQuestion(question);
         }}
-        className="flex items-center gap-2 border-t border-[#E2E6EE] p-3"
+        className="flex items-center gap-2 border-t border-[rgba(23,22,20,0.08)] p-3 sm:p-4"
       >
         <input
           type="text"
           value={question}
           onChange={(e) => setQuestion(e.target.value)}
           disabled={loading || receipts.length === 0}
-          placeholder='Ask e.g. "How much did we spend on Meals in March?"'
-          className="flex-1 rounded-lg border border-[#D4DAE5] px-3 py-2 text-xs text-[#141923] placeholder:text-[#8A94A6] focus:border-[#1E4FD8] focus:outline-none disabled:bg-[#F7F8FA]"
+          placeholder="Ask about spending by category, date, or flags"
+          className="h-10 flex-1 rounded-lg border border-[rgba(23,22,20,0.14)] bg-white px-3 text-[13px] text-[#171614] placeholder:text-[#78716C] focus:border-[#1B49C8] focus:outline-none disabled:bg-[#F6F5F2] sm:h-9"
         />
         <button
           type="submit"
           disabled={loading || !question.trim() || receipts.length === 0}
-          className="inline-flex items-center gap-1.5 rounded-lg bg-[#1E4FD8] px-3.5 py-2 text-xs font-medium text-white transition hover:bg-[#1942B8] disabled:opacity-50"
+          className="inline-flex h-10 items-center gap-2 rounded-lg bg-[#1B49C8] px-4 text-[13px] font-medium text-white transition-[background-color,transform] duration-150 hover:bg-[#153BA3] active:scale-[0.98] disabled:opacity-50 sm:h-9"
         >
-          <Send className="h-3.5 w-3.5" />
+          <Send className="h-4 w-4" strokeWidth={1.5} />
           Ask
         </button>
       </form>

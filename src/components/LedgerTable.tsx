@@ -1,11 +1,18 @@
 "use client";
 
 import { useState } from "react";
-import { AlertTriangle, CheckCircle2, EyeOff, Search, ShieldAlert, Trash2 } from "lucide-react";
+import { ChevronRight, EyeOff, Search, Trash2 } from "lucide-react";
 import { formatMoney } from "@/lib/fx";
+import { formatFlagLabel } from "@/lib/labels";
 import type { ReceiptRecord } from "@/lib/types";
 
-type LedgerFilter = "all" | "flagged" | "policy" | "duplicates" | "unreadable" | "excluded";
+type LedgerFilter =
+  | "all"
+  | "flagged"
+  | "policy"
+  | "duplicates"
+  | "unreadable"
+  | "excluded";
 
 interface LedgerTableProps {
   receipts: ReceiptRecord[];
@@ -24,6 +31,45 @@ function getAvgConfidence(r: ReceiptRecord): number {
     r.confidence.currency,
   ];
   return vals.reduce((a, b) => a + b, 0) / vals.length;
+}
+
+function StatusSummary({ receipt }: { receipt: ReceiptRecord }) {
+  const avgConf = getAvgConfidence(receipt);
+
+  if (receipt.flags.length === 0) {
+    return (
+      <span className="inline-flex items-center gap-2 text-[12px] text-[#57534E]">
+        <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#15803D]" />
+        <span>Verified</span>
+        <span className="font-mono tabular-nums text-[#78716C]">
+          {Math.round(avgConf * 100)}%
+        </span>
+      </span>
+    );
+  }
+
+  const primary = receipt.flags[0];
+  const dotColor =
+    primary.severity === "error" ? "bg-[#DC2626]" : "bg-[#B45309]";
+  const textColor =
+    primary.severity === "error" ? "text-[#B91C1C]" : "text-[#92400E]";
+
+  return (
+    <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+      <span
+        title={receipt.flags.map((f) => f.message).join("\n")}
+        className={`inline-flex items-center gap-1.5 text-[12px] font-medium ${textColor}`}
+      >
+        <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${dotColor}`} />
+        {formatFlagLabel(primary.code)}
+      </span>
+      {receipt.flags.length > 1 && (
+        <span className="font-mono text-[12px] tabular-nums text-[#78716C]">
+          +{receipt.flags.length - 1}
+        </span>
+      )}
+    </div>
+  );
 }
 
 export function LedgerTable({
@@ -60,7 +106,8 @@ export function LedgerTable({
 
     if (search.trim()) {
       const q = search.toLowerCase();
-      const hay = `${r.id} ${r.merchant || ""} ${r.category || ""} ${r.currency || ""} ${r.fileName}`.toLowerCase();
+      const hay =
+        `${r.id} ${r.merchant || ""} ${r.category || ""} ${r.currency || ""} ${r.fileName}`.toLowerCase();
       if (!hay.includes(q)) return false;
     }
     return true;
@@ -104,9 +151,10 @@ export function LedgerTable({
   ];
 
   return (
-    <div className="rounded-xl border border-[#E2E6EE] bg-white">
-      <div className="flex flex-col gap-3 border-b border-[#E2E6EE] px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex flex-wrap items-center gap-1.5">
+    <div className="rounded-xl border border-[rgba(23,22,20,0.09)] bg-white shadow-[0_1px_2px_rgba(23,22,20,0.04)]">
+      {/* Filter & Search Bar */}
+      <div className="flex flex-col gap-3 border-b border-[rgba(23,22,20,0.08)] p-4 sm:flex-row sm:items-center sm:justify-between">
+        <div className="-mx-1 flex items-center gap-1 overflow-x-auto px-1 pb-1 sm:pb-0">
           {filterChips.map((chip) => {
             const active = filter === chip.id;
             return (
@@ -114,16 +162,16 @@ export function LedgerTable({
                 key={chip.id}
                 type="button"
                 onClick={() => setFilter(chip.id)}
-                className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition ${
+                className={`inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-2.5 text-[12px] font-medium transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1B49C8] ${
                   active
-                    ? "bg-[#141923] text-white"
-                    : "bg-[#F7F8FA] text-[#5A6475] hover:text-[#141923]"
+                    ? "bg-[#171614] text-white"
+                    : "text-[#57534E] hover:bg-[#F6F5F2] hover:text-[#171614]"
                 }`}
               >
-                {chip.label}
+                <span>{chip.label}</span>
                 <span
-                  className={`font-mono text-[11px] tabular-nums ${
-                    active ? "text-white/80" : "text-[#8A94A6]"
+                  className={`font-mono text-[12px] tabular-nums ${
+                    active ? "text-white/75" : "text-[#78716C]"
                   }`}
                 >
                   {chip.count}
@@ -133,223 +181,285 @@ export function LedgerTable({
           })}
         </div>
 
-        <div className="relative w-full sm:w-52">
-          <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-[#8A94A6]" />
+        <div className="relative w-full sm:w-56">
+          <Search
+            className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-[#78716C]"
+            strokeWidth={1.5}
+          />
           <input
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Filter merchant, currency…"
-            className="w-full rounded-md border border-[#E2E6EE] bg-[#F7F8FA] py-1.5 pl-8 pr-2.5 text-xs text-[#141923] placeholder:text-[#8A94A6] focus:border-[#1E4FD8] focus:bg-white focus:outline-none"
+            placeholder="Filter receipts"
+            className="h-9 w-full rounded-lg border border-[rgba(23,22,20,0.12)] bg-[#F6F5F2] pl-9 pr-3 text-[13px] text-[#171614] placeholder:text-[#78716C] transition-colors duration-150 focus:border-[#1B49C8] focus:bg-white focus:outline-none"
           />
         </div>
       </div>
 
       {filtered.length === 0 ? (
         <div className="px-6 py-12 text-center">
-          <p className="text-sm font-medium text-[#141923]">
+          <p className="text-[14px] font-medium text-[#171614]">
             {receipts.length === 0
-              ? "No receipts in this expense report yet"
-              : "No receipts match the current filter"}
+              ? "No receipts in this ledger"
+              : "No receipts match this filter"}
           </p>
-          <p className="mt-1 text-xs text-[#5A6475]">
+          <p className="mt-1 text-[13px] text-[#57534E]">
             {receipts.length === 0
-              ? "Upload receipts above or click “Load sample pack (6)” to test multilingual extraction, historical FX, and audit flags."
-              : "Switch back to All to view every uploaded receipt."}
+              ? "Upload receipts above or load the 6 synthetic samples to test extraction, historical FX, and audit checks"
+              : "Switch back to All to inspect every receipt"}
           </p>
         </div>
       ) : (
-        <div className="overflow-x-auto">
-          <table className="w-full border-collapse text-left text-xs">
-            <thead>
-              <tr className="border-b border-[#E2E6EE] bg-[#F9FAFC] text-[#5A6475]">
-                <th className="py-2.5 pl-4 pr-2 font-medium">Receipt</th>
-                <th className="px-2 py-2.5 font-medium">Date</th>
-                <th className="px-2 py-2.5 font-medium">Category</th>
-                <th className="px-2 py-2.5 text-right font-medium">Original</th>
-                <th className="px-2 py-2.5 text-right font-medium">
-                  Converted ({targetCurrency})
-                </th>
-                <th className="px-2 py-2.5 font-medium">Audit status</th>
-                <th className="py-2.5 pl-2 pr-4 text-right font-medium">Actions</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[#EDF0F5]">
-              {filtered.map((r) => {
-                const isSelected = r.id === selectedId;
-                const avgConf = getAvgConfidence(r);
-                const hasError = r.flags.some((f) => f.severity === "error");
-                const hasWarn = r.flags.some((f) => f.severity === "warning");
+        <>
+          {/* Mobile Stacked Receipt List (< md) — Zero horizontal scrolling */}
+          <div className="divide-y divide-[rgba(23,22,20,0.08)] md:hidden">
+            {filtered.map((r) => {
+              const isSelected = r.id === selectedId;
+              return (
+                <div
+                  key={r.id}
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => onSelect(r.id)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      onSelect(r.id);
+                    }
+                  }}
+                  className={`flex items-start gap-3 p-4 transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-[#1B49C8] ${
+                    isSelected ? "bg-[#1B49C8]/[0.05]" : "active:bg-[#F6F5F2]"
+                  } ${r.excluded ? "opacity-55" : ""}`}
+                >
+                  <div className="h-11 w-11 shrink-0 overflow-hidden rounded-md border border-[rgba(23,22,20,0.1)] bg-[#F6F5F2]">
+                    {r.previewDataUrl && (
+                      <img
+                        src={r.previewDataUrl}
+                        alt={r.fileName}
+                        className="h-full w-full object-cover"
+                      />
+                    )}
+                  </div>
 
-                return (
-                  <tr
-                    key={r.id}
-                    onClick={() => onSelect(r.id)}
-                    className={`cursor-pointer transition-colors ${
-                      isSelected
-                        ? "bg-[#1E4FD8]/[0.06]"
-                        : "hover:bg-[#F7F8FA]"
-                    } ${r.excluded ? "opacity-55" : ""}`}
-                  >
-                    <td className="py-3 pl-4 pr-2">
-                      <div className="flex items-center gap-2.5">
-                        <div className="h-9 w-9 shrink-0 overflow-hidden rounded border border-[#E2E6EE] bg-[#F7F8FA]">
-                          {r.previewDataUrl ? (
-                            <img
-                              src={r.previewDataUrl}
-                              alt={r.fileName}
-                              className="h-full w-full object-cover"
-                            />
-                          ) : null}
-                        </div>
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-1.5">
-                            <span className="font-mono text-[11px] font-medium text-[#1E4FD8]">
-                              {r.id}
-                            </span>
-                            <span className="truncate font-medium text-[#141923]">
-                              {r.merchant || (
-                                <span className="italic text-[#B91C1C]">
-                                  Unreadable merchant
-                                </span>
-                              )}
-                            </span>
-                          </div>
-                          <div className="mt-0.5 flex items-center gap-2 text-[11px] text-[#5A6475]">
-                            <span className="truncate max-w-[140px]">
-                              {r.fileName}
-                            </span>
-                            {r.sourceLanguage && (
-                              <span className="rounded bg-[#F0F2F6] px-1.5 py-0.2 text-[10px]">
-                                {r.sourceLanguage}
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2">
+                          <span className="font-mono text-[12px] font-medium text-[#1B49C8]">
+                            {r.id}
+                          </span>
+                          <span className="truncate text-[14px] font-medium text-[#171614]">
+                            {r.merchant || (
+                              <span className="text-[#DC2626]">
+                                Unreadable receipt
                               </span>
                             )}
-                            {r.userEditedFields.length > 0 && (
-                              <span className="text-[#1E4FD8]">Edited</span>
-                            )}
-                          </div>
+                          </span>
                         </div>
-                      </div>
-                    </td>
-
-                    <td className="whitespace-nowrap px-2 py-3 font-mono text-[11px] tabular-nums text-[#141923]">
-                      {r.date || (
-                        <span className="text-[#B45309]">Missing</span>
-                      )}
-                    </td>
-
-                    <td className="whitespace-nowrap px-2 py-3">
-                      <span className="inline-block rounded-md border border-[#E2E6EE] bg-[#F7F8FA] px-2 py-0.5 text-[11px] text-[#141923]">
-                        {r.category || "Unassigned"}
-                      </span>
-                    </td>
-
-                    <td className="whitespace-nowrap px-2 py-3 text-right font-mono tabular-nums text-[#5A6475]">
-                      {r.total !== null ? (
-                        <div>
-                          <div>{formatMoney(r.total, r.currency)}</div>
-                          {r.fx && r.fx.source !== "same-currency" && (
-                            <div className="text-[10px] text-[#8A94A6]">
-                              @{r.fx.rate.toFixed(4)} ({r.fx.rateDate})
-                            </div>
+                        <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[12px] text-[#57534E]">
+                          <span className="font-mono tabular-nums">
+                            {r.date || "Date missing"}
+                          </span>
+                          <span>{r.category || "Uncategorized"}</span>
+                          {r.sourceLanguage && (
+                            <span className="text-[#78716C]">
+                              {r.sourceLanguage}
+                            </span>
                           )}
                         </div>
-                      ) : (
-                        <span className="text-[#B91C1C]">Missing</span>
-                      )}
-                    </td>
+                      </div>
 
-                    <td className="whitespace-nowrap px-2 py-3 text-right font-mono font-semibold tabular-nums text-[#141923]">
-                      {r.excluded ? (
-                        <span className="line-through text-[#8A94A6]">
+                      <div className="shrink-0 text-right">
+                        <div
+                          className={`font-mono text-[14px] font-medium tabular-nums ${
+                            r.excluded
+                              ? "line-through text-[#78716C]"
+                              : "text-[#171614]"
+                          }`}
+                        >
                           {r.fx
                             ? formatMoney(r.fx.convertedTotal, targetCurrency)
                             : "—"}
-                        </span>
-                      ) : r.fx ? (
-                        formatMoney(r.fx.convertedTotal, targetCurrency)
-                      ) : (
-                        <span className="text-[#8A94A6]">—</span>
-                      )}
-                    </td>
-
-                    <td className="px-2 py-3">
-                      {r.flags.length === 0 ? (
-                        <span className="inline-flex items-center gap-1 rounded-full bg-[#DCFCE7] px-2 py-0.5 text-[11px] font-medium text-[#15803D]">
-                          <CheckCircle2 className="h-3 w-3" />
-                          Verified ({Math.round(avgConf * 100)}%)
-                        </span>
-                      ) : (
-                        <div className="flex flex-wrap gap-1">
-                          {r.flags.slice(0, 2).map((f) => (
-                            <span
-                              key={f.id}
-                              title={f.message}
-                              className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-medium ${
-                                f.severity === "error"
-                                  ? "bg-[#FEE2E2] text-[#B91C1C]"
-                                  : "bg-[#FEF3C7] text-[#B45309]"
-                              }`}
-                            >
-                              {f.code === "POLICY_VIOLATION" ? (
-                                <ShieldAlert className="h-3 w-3" />
-                              ) : (
-                                <AlertTriangle className="h-3 w-3" />
-                              )}
-                              {f.code.replace(/_/g, " ")}
-                            </span>
-                          ))}
-                          {r.flags.length > 2 && (
-                            <span className="rounded-full bg-[#F0F2F6] px-1.5 py-0.5 text-[10px] text-[#5A6475]">
-                              +{r.flags.length - 2}
-                            </span>
-                          )}
                         </div>
-                      )}
-                      {!hasError && !hasWarn && r.excluded && (
-                        <span className="ml-1 text-[10px] text-[#8A94A6]">
-                          Excluded
-                        </span>
-                      )}
-                    </td>
-
-                    <td
-                      className="whitespace-nowrap py-3 pl-2 pr-4 text-right"
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      <div className="inline-flex items-center gap-1">
-                        <button
-                          type="button"
-                          onClick={() => onToggleExclude(r.id)}
-                          title={
-                            r.excluded
-                              ? "Include back in report totals"
-                              : "Exclude from report totals (e.g. duplicate)"
-                          }
-                          className={`rounded p-1 transition ${
-                            r.excluded
-                              ? "bg-[#141923] text-white"
-                              : "text-[#5A6475] hover:bg-[#EDF0F5] hover:text-[#141923]"
-                          }`}
-                        >
-                          <EyeOff className="h-3.5 w-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => onDelete(r.id)}
-                          title="Remove receipt"
-                          className="rounded p-1 text-[#5A6475] transition hover:bg-[#FEE2E2] hover:text-[#B91C1C]"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
+                        <div className="font-mono text-[12px] tabular-nums text-[#78716C]">
+                          {r.total !== null
+                            ? formatMoney(r.total, r.currency)
+                            : "Missing"}
+                        </div>
                       </div>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
+                    </div>
+
+                    <div className="mt-2 flex items-center justify-between">
+                      <StatusSummary receipt={r} />
+                      <div className="flex items-center gap-1 text-[12px] text-[#78716C]">
+                        <span>Inspect</span>
+                        <ChevronRight className="h-4 w-4" strokeWidth={1.5} />
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Desktop Accounting Ledger Table (>= md) */}
+          <div className="hidden overflow-x-auto md:block">
+            <table className="w-full border-collapse text-left">
+              <thead>
+                <tr className="border-b border-[rgba(23,22,20,0.08)] bg-[#FAF9F6] text-[12px] font-medium text-[#57534E]">
+                  <th className="py-3 pl-4 pr-3 font-medium">Receipt</th>
+                  <th className="px-3 py-3 font-medium">Date</th>
+                  <th className="px-3 py-3 font-medium">Category</th>
+                  <th className="px-3 py-3 text-right font-medium">Original</th>
+                  <th className="px-3 py-3 text-right font-medium">
+                    Converted ({targetCurrency})
+                  </th>
+                  <th className="px-3 py-3 font-medium">Audit</th>
+                  <th className="py-3 pl-2 pr-4 text-right font-medium">
+                    Actions
+                  </th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[rgba(23,22,20,0.07)] text-[13px]">
+                {filtered.map((r) => {
+                  const isSelected = r.id === selectedId;
+                  return (
+                    <tr
+                      key={r.id}
+                      tabIndex={0}
+                      onClick={() => onSelect(r.id)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.preventDefault();
+                          onSelect(r.id);
+                        }
+                      }}
+                      className={`cursor-pointer transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-[#1B49C8] ${
+                        isSelected
+                          ? "bg-[#1B49C8]/[0.05] shadow-[inset_2px_0_0_#1B49C8]"
+                          : "hover:bg-[#FAF9F6]"
+                      } ${r.excluded ? "opacity-55" : ""}`}
+                    >
+                      <td className="py-3 pl-4 pr-3">
+                        <div className="flex items-center gap-3">
+                          <div className="h-9 w-9 shrink-0 overflow-hidden rounded border border-[rgba(23,22,20,0.1)] bg-[#F6F5F2]">
+                            {r.previewDataUrl && (
+                              <img
+                                src={r.previewDataUrl}
+                                alt={r.fileName}
+                                className="h-full w-full object-cover"
+                              />
+                            )}
+                          </div>
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2">
+                              <span className="font-mono text-[12px] font-medium text-[#1B49C8]">
+                                {r.id}
+                              </span>
+                              <span className="max-w-[180px] truncate font-medium text-[#171614]">
+                                {r.merchant || (
+                                  <span className="text-[#DC2626]">
+                                    Unreadable receipt
+                                  </span>
+                                )}
+                              </span>
+                            </div>
+                            <div className="mt-0.5 flex items-center gap-2 text-[12px] text-[#78716C]">
+                              <span className="max-w-[150px] truncate">
+                                {r.fileName}
+                              </span>
+                              {r.sourceLanguage && (
+                                <span>{r.sourceLanguage}</span>
+                              )}
+                              {r.userEditedFields.length > 0 && (
+                                <span className="text-[#1B49C8]">Edited</span>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                      </td>
+
+                      <td className="whitespace-nowrap px-3 py-3 font-mono text-[12px] tabular-nums text-[#171614]">
+                        {r.date || (
+                          <span className="text-[#B45309]">Missing</span>
+                        )}
+                      </td>
+
+                      <td className="whitespace-nowrap px-3 py-3 text-[13px] text-[#57534E]">
+                        {r.category || "Unassigned"}
+                      </td>
+
+                      <td className="whitespace-nowrap px-3 py-3 text-right font-mono text-[12px] tabular-nums text-[#57534E]">
+                        {r.total !== null ? (
+                          <div>
+                            <div>{formatMoney(r.total, r.currency)}</div>
+                            {r.fx && r.fx.source !== "same-currency" && (
+                              <div className="text-[11px] text-[#78716C]">
+                                {r.fx.rate.toFixed(4)} on {r.fx.rateDate}
+                              </div>
+                            )}
+                          </div>
+                        ) : (
+                          <span className="text-[#DC2626]">Missing</span>
+                        )}
+                      </td>
+
+                      <td className="whitespace-nowrap px-3 py-3 text-right font-mono text-[13px] font-medium tabular-nums text-[#171614]">
+                        {r.excluded ? (
+                          <span className="line-through text-[#78716C]">
+                            {r.fx
+                              ? formatMoney(r.fx.convertedTotal, targetCurrency)
+                              : "—"}
+                          </span>
+                        ) : r.fx ? (
+                          formatMoney(r.fx.convertedTotal, targetCurrency)
+                        ) : (
+                          <span className="text-[#78716C]">—</span>
+                        )}
+                      </td>
+
+                      <td className="whitespace-nowrap px-3 py-3">
+                        <StatusSummary receipt={r} />
+                      </td>
+
+                      <td
+                        className="whitespace-nowrap py-3 pl-2 pr-4 text-right"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <div className="inline-flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => onToggleExclude(r.id)}
+                            title={
+                              r.excluded
+                                ? "Include in totals"
+                                : "Exclude from totals"
+                            }
+                            className={`inline-flex h-8 w-8 items-center justify-center rounded-md transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#1B49C8] ${
+                              r.excluded
+                                ? "bg-[#171614] text-white"
+                                : "text-[#78716C] hover:bg-[#F6F5F2] hover:text-[#171614]"
+                            }`}
+                          >
+                            <EyeOff className="h-4 w-4" strokeWidth={1.5} />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onDelete(r.id)}
+                            title="Delete receipt"
+                            className="inline-flex h-8 w-8 items-center justify-center rounded-md text-[#78716C] transition-colors duration-150 hover:bg-[#FEF2F2] hover:text-[#DC2626] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#1B49C8]"
+                          >
+                            <Trash2 className="h-4 w-4" strokeWidth={1.5} />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </>
       )}
     </div>
   );

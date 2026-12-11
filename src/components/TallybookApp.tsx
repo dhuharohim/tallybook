@@ -6,12 +6,13 @@ import {
   Download,
   FileSpreadsheet,
   FileText,
+  Menu,
   MessageSquareText,
-  Receipt,
   RefreshCw,
   RotateCcw,
   SlidersHorizontal,
   Users,
+  X,
 } from "lucide-react";
 import { computeReportSummary } from "@/lib/analytics";
 import { auditAllReceipts } from "@/lib/audit";
@@ -52,6 +53,8 @@ export function TallybookApp() {
   const [policy, setPolicy] = useState<SpendingPolicy>(DEFAULT_POLICY);
   const [members, setMembers] = useState<string[]>(["Alex", "Sam", "Jordan"]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [mobileInspectorOpen, setMobileInspectorOpen] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [activeTab, setActiveTab] = useState<ActiveTab>("ledger");
   const [jobs, setJobs] = useState<ProcessingJob[]>([]);
   const [qaMessages, setQaMessages] = useState<QaMessage[]>([]);
@@ -63,7 +66,6 @@ export function TallybookApp() {
   const counterRef = useRef(1);
   const fxTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // Restore saved workspace from localStorage
   useEffect(() => {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
@@ -92,7 +94,6 @@ export function TallybookApp() {
     }
   }, []);
 
-  // Persist workspace to localStorage
   useEffect(() => {
     try {
       localStorage.setItem(
@@ -100,9 +101,19 @@ export function TallybookApp() {
         JSON.stringify({ receipts, targetCurrency, policy, members })
       );
     } catch {
-      // Ignore quota errors on large previews
+      // Ignore storage quota errors
     }
   }, [receipts, targetCurrency, policy, members]);
+
+  // Lock background scroll when mobile inspector sheet is open
+  useEffect(() => {
+    if (!mobileInspectorOpen) return;
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.body.style.overflow = prev;
+    };
+  }, [mobileInspectorOpen]);
 
   const auditedReceipts = useMemo(
     () => auditAllReceipts(receipts, policy, targetCurrency),
@@ -130,6 +141,13 @@ export function TallybookApp() {
       j.stage === "extracting" ||
       j.stage === "converting"
   );
+
+  const openReceipt = (id: string) => {
+    setSelectedId(id);
+    if (typeof window !== "undefined" && window.innerWidth < 1024) {
+      setMobileInspectorOpen(true);
+    }
+  };
 
   const refreshFxForItems = useCallback(
     async (items: ReceiptRecord[], nextCurrency: string) => {
@@ -177,9 +195,7 @@ export function TallybookApp() {
   };
 
   const processBatch = useCallback(
-    async (
-      files: Array<{ file: File; defaultPayer?: string }>
-    ) => {
+    async (files: Array<{ file: File; defaultPayer?: string }>) => {
       if (files.length === 0) return;
       setBanner(null);
 
@@ -190,10 +206,7 @@ export function TallybookApp() {
       }));
       setJobs(newJobs);
 
-      const updateJob = (
-        jobId: string,
-        patch: Partial<ProcessingJob>
-      ) => {
+      const updateJob = (jobId: string, patch: Partial<ProcessingJob>) => {
         setJobs((prev) =>
           prev.map((j) => (j.id === jobId ? { ...j, ...patch } : j))
         );
@@ -238,10 +251,9 @@ export function TallybookApp() {
             fxError = data.fxError;
             modelUsed = data.modelUsed;
           } else {
-            // Plan for when remote vision AI fails: browser Tesseract.js fallback
             updateJob(jobId, {
               stage: "extracting",
-              detail: "OCR fallback…",
+              detail: "OCR fallback",
             });
             extraction = await runTesseractFallback(prepared.imageDataUrl);
             modelUsed = "tesseract.js (browser fallback)";
@@ -326,7 +338,6 @@ export function TallybookApp() {
         }
       };
 
-      // Concurrency of 2 keeps OpenRouter free-tier rate limits happy while staying fast
       const concurrency = 2;
       let cursor = 0;
       const workers = Array.from(
@@ -345,9 +356,7 @@ export function TallybookApp() {
       await Promise.all(workers);
 
       setTimeout(() => {
-        setJobs((prev) =>
-          prev.filter((j) => j.stage !== "done")
-        );
+        setJobs((prev) => prev.filter((j) => j.stage !== "done"));
       }, 4500);
     },
     [byokKey, members, targetCurrency]
@@ -376,10 +385,9 @@ export function TallybookApp() {
     }
   };
 
-  const handleTestDuplicate = async () => {
+  const handleTestDuplicate = () => {
     if (receipts.length === 0) return;
     const first = receipts[0];
-    // Clone with exact same fileHash so both exact-duplicate detection and UX flow trigger immediately
     const dupId = `R-${String(counterRef.current++).padStart(2, "0")}`;
     const dupRecord: ReceiptRecord = {
       ...first,
@@ -389,10 +397,10 @@ export function TallybookApp() {
       createdAt: new Date().toISOString(),
     };
     setReceipts((prev) => [...prev, dupRecord]);
-    setSelectedId(dupId);
     setActiveTab("ledger");
+    openReceipt(dupId);
     setBanner(
-      `Re-uploaded ${first.fileName} as ${dupId} — duplicate warning triggered automatically.`
+      `Re-uploaded ${first.fileName} as ${dupId}. Duplicate warning triggered`
     );
   };
 
@@ -429,6 +437,20 @@ export function TallybookApp() {
     }
   };
 
+  const handleToggleExclude = (id: string) => {
+    setReceipts((prev) =>
+      prev.map((r) => (r.id === id ? { ...r, excluded: !r.excluded } : r))
+    );
+  };
+
+  const handleDeleteReceipt = (id: string) => {
+    setReceipts((prev) => prev.filter((r) => r.id !== id));
+    if (selectedId === id) {
+      setSelectedId(null);
+      setMobileInspectorOpen(false);
+    }
+  };
+
   const handleExportCsv = () => {
     const csv = generateCsvReport(auditedReceipts, summary);
     const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
@@ -438,15 +460,19 @@ export function TallybookApp() {
     a.download = `tallybook-expense-report-${targetCurrency.toLowerCase()}-${new Date().toISOString().slice(0, 10)}.csv`;
     a.click();
     URL.revokeObjectURL(url);
+    setMobileMenuOpen(false);
   };
 
   const handleExportPdf = async () => {
     await downloadPdfReport(auditedReceipts, summary, split);
+    setMobileMenuOpen(false);
   };
 
   const handleClearAll = () => {
     setReceipts([]);
     setSelectedId(null);
+    setMobileInspectorOpen(false);
+    setMobileMenuOpen(false);
     setQaMessages([]);
     setBanner(null);
     counterRef.current = 1;
@@ -454,31 +480,31 @@ export function TallybookApp() {
   };
 
   return (
-    <div className="min-h-screen bg-[#F7F8FA]">
-      {/* Top Workbench Bar */}
-      <header className="sticky top-0 z-30 border-b border-[#E2E6EE] bg-white/95 backdrop-blur-xs">
-        <div className="mx-auto flex max-w-[1400px] flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
+    <div className="min-h-screen bg-[#F6F5F2]">
+      {/* Quiet 60px Top Navigation Bar */}
+      <header className="sticky top-0 z-30 border-b border-[rgba(23,22,20,0.09)] bg-white/95 backdrop-blur-xs">
+        <div className="mx-auto flex h-[60px] max-w-[1440px] items-center justify-between gap-3 px-4 sm:px-6">
+          {/* Flat wordmark + simple mark */}
           <div className="flex items-center gap-2.5">
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#141923] text-white">
-              <Receipt className="h-4 w-4" />
-            </div>
-            <div>
-              <h1 className="text-sm font-bold tracking-tight text-[#141923]">
-                Tallybook
-              </h1>
-              <p className="text-[11px] text-[#5A6475]">
-                Multilingual receipt audit &amp; expense reports
-              </p>
-            </div>
+            <span
+              aria-hidden="true"
+              className="flex h-7 w-7 items-center justify-center rounded-md bg-[#171614] font-mono text-[13px] font-medium text-white"
+            >
+              T
+            </span>
+            <h1 className="text-[16px] font-semibold leading-none text-[#171614]">
+              Tallybook
+            </h1>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <label className="inline-flex items-center gap-1.5 rounded-lg border border-[#D4DAE5] bg-[#F7F8FA] px-2.5 py-1.5 text-xs text-[#5A6475]">
-              <span>Report currency</span>
+          {/* Desktop Controls */}
+          <div className="hidden items-center gap-2 md:flex">
+            <label className="inline-flex h-9 items-center gap-2 rounded-lg border border-[rgba(23,22,20,0.12)] bg-[#F6F5F2] px-3 text-[13px] text-[#57534E]">
+              <span>Currency</span>
               <select
                 value={targetCurrency}
                 onChange={(e) => handleCurrencyChange(e.target.value)}
-                className="bg-transparent font-mono font-semibold text-[#141923] focus:outline-none"
+                className="bg-transparent font-mono font-medium text-[#171614] focus:outline-none"
               >
                 {SUPPORTED_TARGET_CURRENCIES.map((code) => (
                   <option key={code} value={code}>
@@ -487,19 +513,25 @@ export function TallybookApp() {
                 ))}
               </select>
               {isRefreshingFx && (
-                <RefreshCw className="h-3 w-3 animate-spin text-[#1E4FD8]" />
+                <RefreshCw
+                  className="h-4 w-4 animate-spin text-[#1B49C8]"
+                  strokeWidth={1.5}
+                />
               )}
             </label>
 
             <button
               type="button"
               onClick={() => setPolicyOpen(true)}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-[#D4DAE5] bg-white px-3 py-1.5 text-xs font-medium text-[#141923] transition hover:bg-[#F7F8FA]"
+              className="inline-flex h-9 items-center gap-2 rounded-lg border border-[rgba(23,22,20,0.12)] bg-white px-3 text-[13px] font-medium text-[#171614] transition-colors duration-150 hover:bg-[#F6F5F2]"
             >
-              <SlidersHorizontal className="h-3.5 w-3.5 text-[#5A6475]" />
+              <SlidersHorizontal
+                className="h-4 w-4 text-[#57534E]"
+                strokeWidth={1.5}
+              />
               Policy
               {policy.enabled && summary.policyViolationCount > 0 && (
-                <span className="rounded-full bg-[#FEF3C7] px-1.5 py-0.2 font-mono text-[10px] text-[#B45309]">
+                <span className="font-mono text-[12px] tabular-nums text-[#B45309]">
                   {summary.policyViolationCount}
                 </span>
               )}
@@ -509,9 +541,12 @@ export function TallybookApp() {
               type="button"
               disabled={auditedReceipts.length === 0}
               onClick={handleExportCsv}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-[#D4DAE5] bg-white px-3 py-1.5 text-xs font-medium text-[#141923] transition hover:bg-[#F7F8FA] disabled:opacity-45"
+              className="inline-flex h-9 items-center gap-2 rounded-lg border border-[rgba(23,22,20,0.12)] bg-white px-3 text-[13px] font-medium text-[#171614] transition-colors duration-150 hover:bg-[#F6F5F2] disabled:opacity-45"
             >
-              <FileSpreadsheet className="h-3.5 w-3.5 text-[#15803D]" />
+              <FileSpreadsheet
+                className="h-4 w-4 text-[#57534E]"
+                strokeWidth={1.5}
+              />
               Export CSV
             </button>
 
@@ -519,9 +554,9 @@ export function TallybookApp() {
               type="button"
               disabled={auditedReceipts.length === 0}
               onClick={handleExportPdf}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-[#141923] px-3 py-1.5 text-xs font-medium text-white transition hover:bg-[#2A3241] disabled:opacity-45"
+              className="inline-flex h-9 items-center gap-2 rounded-lg bg-[#171614] px-3.5 text-[13px] font-medium text-white transition-[background-color,transform] duration-150 hover:bg-[#2E2C28] active:scale-[0.98] disabled:opacity-45"
             >
-              <Download className="h-3.5 w-3.5" />
+              <Download className="h-4 w-4" strokeWidth={1.5} />
               Export PDF
             </button>
 
@@ -529,24 +564,122 @@ export function TallybookApp() {
               <button
                 type="button"
                 onClick={handleClearAll}
-                title="Clear current workspace"
-                className="rounded-lg p-1.5 text-[#8A94A6] transition hover:bg-[#FEE2E2] hover:text-[#B91C1C]"
+                title="Clear workspace"
+                aria-label="Clear workspace"
+                className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-[#78716C] transition-colors duration-150 hover:bg-[#FEF2F2] hover:text-[#DC2626]"
               >
-                <RotateCcw className="h-3.5 w-3.5" />
+                <RotateCcw className="h-4 w-4" strokeWidth={1.5} />
               </button>
             )}
           </div>
+
+          {/* Mobile Compact Header Actions */}
+          <div className="flex items-center gap-2 md:hidden">
+            <label className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[rgba(23,22,20,0.12)] bg-[#F6F5F2] px-2.5 text-[12px] text-[#57534E]">
+              <select
+                aria-label="Report currency"
+                value={targetCurrency}
+                onChange={(e) => handleCurrencyChange(e.target.value)}
+                className="bg-transparent font-mono font-medium text-[#171614] focus:outline-none"
+              >
+                {SUPPORTED_TARGET_CURRENCIES.map((code) => (
+                  <option key={code} value={code}>
+                    {code}
+                  </option>
+                ))}
+              </select>
+              {isRefreshingFx && (
+                <RefreshCw
+                  className="h-3.5 w-3.5 animate-spin text-[#1B49C8]"
+                  strokeWidth={1.5}
+                />
+              )}
+            </label>
+
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen((v) => !v)}
+              aria-label="Toggle actions menu"
+              className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-[rgba(23,22,20,0.12)] bg-white text-[#171614]"
+            >
+              {mobileMenuOpen ? (
+                <X className="h-4 w-4" strokeWidth={1.5} />
+              ) : (
+                <Menu className="h-4 w-4" strokeWidth={1.5} />
+              )}
+            </button>
+          </div>
         </div>
+
+        {/* Mobile Collapsed Actions Bar */}
+        {mobileMenuOpen && (
+          <div className="border-t border-[rgba(23,22,20,0.08)] bg-white px-4 py-3 md:hidden">
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  setPolicyOpen(true);
+                }}
+                className="inline-flex h-10 items-center justify-center gap-2 rounded-lg border border-[rgba(23,22,20,0.12)] bg-[#F6F5F2] text-[13px] font-medium text-[#171614]"
+              >
+                <SlidersHorizontal
+                  className="h-4 w-4 text-[#57534E]"
+                  strokeWidth={1.5}
+                />
+                Policy
+                {policy.enabled && summary.policyViolationCount > 0 && (
+                  <span className="font-mono text-[12px] text-[#B45309]">
+                    {summary.policyViolationCount}
+                  </span>
+                )}
+              </button>
+
+              <button
+                type="button"
+                disabled={auditedReceipts.length === 0}
+                onClick={handleExportCsv}
+                className="inline-flex h-10 items-center justify-center gap-2 rounded-lg border border-[rgba(23,22,20,0.12)] bg-white text-[13px] font-medium text-[#171614] disabled:opacity-45"
+              >
+                <FileSpreadsheet
+                  className="h-4 w-4 text-[#57534E]"
+                  strokeWidth={1.5}
+                />
+                Export CSV
+              </button>
+
+              <button
+                type="button"
+                disabled={auditedReceipts.length === 0}
+                onClick={handleExportPdf}
+                className="inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-[#171614] text-[13px] font-medium text-white disabled:opacity-45"
+              >
+                <Download className="h-4 w-4" strokeWidth={1.5} />
+                Export PDF
+              </button>
+
+              <button
+                type="button"
+                disabled={auditedReceipts.length === 0}
+                onClick={handleClearAll}
+                className="inline-flex h-10 items-center justify-center gap-2 rounded-lg border border-[#DC2626]/20 bg-[#FEF2F2] text-[13px] font-medium text-[#DC2626] disabled:opacity-45"
+              >
+                <RotateCcw className="h-4 w-4" strokeWidth={1.5} />
+                Clear all
+              </button>
+            </div>
+          </div>
+        )}
       </header>
 
-      <main className="mx-auto max-w-[1400px] space-y-4 px-4 py-5 sm:px-6">
+      <main className="mx-auto max-w-[1440px] space-y-5 px-4 py-5 sm:px-6 sm:py-6">
         {banner && (
-          <div className="flex items-center justify-between rounded-lg border border-[#1E4FD8]/25 bg-[#1E4FD8]/[0.06] px-4 py-2.5 text-xs text-[#141923]">
+          <div className="flex items-center justify-between gap-3 rounded-lg border border-[#1B49C8]/25 bg-white px-4 py-3 text-[13px] text-[#171614]">
             <span>{banner}</span>
             <button
               type="button"
               onClick={() => setBanner(null)}
-              className="ml-4 font-medium text-[#1E4FD8] hover:underline"
+              className="shrink-0 font-medium text-[#1B49C8] hover:underline"
             >
               Dismiss
             </button>
@@ -565,80 +698,77 @@ export function TallybookApp() {
           jobs={jobs}
         />
 
-        {/* Hairline Ledger Summary Strip */}
-        <div className="grid grid-cols-2 divide-y divide-[#E2E6EE] rounded-xl border border-[#E2E6EE] bg-white sm:grid-cols-5 sm:divide-x sm:divide-y-0">
-          <div className="px-4 py-3">
-            <div className="text-[11px] text-[#5A6475]">
+        {/* Balanced 4-Stat Ledger Strip (2x2 on mobile, 4-across on desktop, numbers only) */}
+        <section
+          aria-label="Report summary"
+          className="grid grid-cols-2 divide-y divide-[rgba(23,22,20,0.08)] rounded-xl border border-[rgba(23,22,20,0.09)] bg-white shadow-[0_1px_2px_rgba(23,22,20,0.04)] lg:grid-cols-4 lg:divide-x lg:divide-y-0"
+        >
+          <div className="border-r border-[rgba(23,22,20,0.08)] p-4 sm:p-5 lg:border-r-0">
+            <div className="text-[12px] text-[#57534E]">
               Report total ({targetCurrency})
             </div>
-            <div className="mt-0.5 font-mono text-lg font-semibold tabular-nums text-[#141923]">
+            <div className="mt-1.5 font-mono text-[22px] font-medium leading-none tabular-nums text-[#171614] sm:text-[26px]">
               {formatMoney(summary.totalConverted, targetCurrency)}
             </div>
-          </div>
-
-          <div className="px-4 py-3">
-            <div className="text-[11px] text-[#5A6475]">
-              Tax captured ({targetCurrency})
-            </div>
-            <div className="mt-0.5 font-mono text-lg font-semibold tabular-nums text-[#141923]">
-              {formatMoney(summary.totalTaxConverted, targetCurrency)}
+            <div className="mt-1.5 font-mono text-[12px] tabular-nums text-[#78716C]">
+              Tax {formatMoney(summary.totalTaxConverted, targetCurrency)}
             </div>
           </div>
 
-          <div className="px-4 py-3">
-            <div className="text-[11px] text-[#5A6475]">Receipts</div>
-            <div className="mt-0.5 font-mono text-lg font-semibold tabular-nums text-[#141923]">
+          <div className="p-4 sm:p-5">
+            <div className="text-[12px] text-[#57534E]">Included receipts</div>
+            <div className="mt-1.5 font-mono text-[22px] font-medium leading-none tabular-nums text-[#171614] sm:text-[26px]">
               {summary.includedCount}
-              {summary.excludedCount > 0 && (
-                <span className="ml-1.5 text-xs font-normal text-[#8A94A6]">
-                  ({summary.excludedCount} excluded)
-                </span>
-              )}
+            </div>
+            <div className="mt-1.5 text-[12px] text-[#78716C]">
+              {summary.excludedCount > 0
+                ? `${summary.excludedCount} excluded from totals`
+                : `${summary.totalCount} uploaded`}
             </div>
           </div>
 
-          <div className="px-4 py-3">
-            <div className="text-[11px] text-[#5A6475]">Audit flags</div>
-            <div className="mt-0.5 flex items-baseline gap-2 font-mono text-lg font-semibold tabular-nums">
-              <span
-                className={
-                  summary.errorFlagCount > 0
-                    ? "text-[#B91C1C]"
-                    : "text-[#15803D]"
-                }
-              >
-                {summary.errorFlagCount} errors
-              </span>
-              <span className="text-xs font-normal text-[#B45309]">
-                {summary.warningFlagCount} warn
-              </span>
+          <div className="border-r border-[rgba(23,22,20,0.08)] p-4 sm:p-5 lg:border-r-0">
+            <div className="text-[12px] text-[#57534E]">Audit issues</div>
+            <div
+              className={`mt-1.5 font-mono text-[22px] font-medium leading-none tabular-nums sm:text-[26px] ${
+                summary.errorFlagCount > 0 ? "text-[#DC2626]" : "text-[#15803D]"
+              }`}
+            >
+              {summary.errorFlagCount}
+            </div>
+            <div className="mt-1.5 text-[12px] text-[#78716C]">
+              {summary.warningFlagCount} warnings to review
             </div>
           </div>
 
-          <div className="col-span-2 px-4 py-3 sm:col-span-1">
-            <div className="text-[11px] text-[#5A6475]">Policy alerts</div>
-            <div className="mt-0.5 font-mono text-lg font-semibold tabular-nums text-[#141923]">
-              <span
-                className={
-                  summary.policyViolationCount > 0
-                    ? "text-[#B45309]"
-                    : "text-[#15803D]"
-                }
-              >
-                {summary.policyViolationCount}
-              </span>
+          <div className="p-4 sm:p-5">
+            <div className="text-[12px] text-[#57534E]">Policy alerts</div>
+            <div
+              className={`mt-1.5 font-mono text-[22px] font-medium leading-none tabular-nums sm:text-[26px] ${
+                summary.policyViolationCount > 0
+                  ? "text-[#B45309]"
+                  : "text-[#171614]"
+              }`}
+            >
+              {summary.policyViolationCount}
+            </div>
+            <div className="mt-1.5 text-[12px] text-[#78716C]">
+              {policy.enabled ? "Active rules checked" : "Policy paused"}
             </div>
           </div>
-        </div>
+        </section>
 
-        {/* Main 2-Column Split Workbench */}
-        <div className="grid items-start gap-4 lg:grid-cols-12">
-          <div className="space-y-3 lg:col-span-8">
-            {/* Navigation Tabs */}
-            <div className="flex flex-wrap items-center gap-1 rounded-lg border border-[#E2E6EE] bg-white p-1">
+        {/* Main 2-Column Responsive Split Workbench */}
+        <div className="grid items-start gap-5 lg:grid-cols-12">
+          <div className="min-w-0 space-y-4 lg:col-span-8">
+            {/* Segmented Tab Bar (scrollable cleanly on small phones) */}
+            <nav
+              aria-label="Report views"
+              className="flex items-center gap-1 overflow-x-auto rounded-xl border border-[rgba(23,22,20,0.09)] bg-white p-1.5 shadow-[0_1px_2px_rgba(23,22,20,0.04)]"
+            >
               {(
                 [
-                  { id: "ledger", label: "Expense ledger", icon: FileText },
+                  { id: "ledger", label: "Ledger", icon: FileText },
                   { id: "qa", label: "Spending Q&A", icon: MessageSquareText },
                   { id: "charts", label: "Summary charts", icon: BarChart3 },
                   { id: "split", label: "Split costs", icon: Users },
@@ -651,36 +781,27 @@ export function TallybookApp() {
                     key={tab.id}
                     type="button"
                     onClick={() => setActiveTab(tab.id)}
-                    className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition ${
+                    className={`inline-flex h-9 shrink-0 items-center gap-2 rounded-lg px-3.5 text-[13px] font-medium transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1B49C8] ${
                       active
-                        ? "bg-[#141923] text-white"
-                        : "text-[#5A6475] hover:bg-[#F7F8FA] hover:text-[#141923]"
+                        ? "bg-[#171614] text-white"
+                        : "text-[#57534E] hover:bg-[#F6F5F2] hover:text-[#171614]"
                     }`}
                   >
-                    <Icon className="h-3.5 w-3.5" />
+                    <Icon className="h-4 w-4" strokeWidth={1.5} />
                     {tab.label}
                   </button>
                 );
               })}
-            </div>
+            </nav>
 
             {activeTab === "ledger" && (
               <LedgerTable
                 receipts={auditedReceipts}
                 targetCurrency={targetCurrency}
                 selectedId={selectedId}
-                onSelect={(id) => setSelectedId(id)}
-                onToggleExclude={(id) =>
-                  setReceipts((prev) =>
-                    prev.map((r) =>
-                      r.id === id ? { ...r, excluded: !r.excluded } : r
-                    )
-                  )
-                }
-                onDelete={(id) => {
-                  setReceipts((prev) => prev.filter((r) => r.id !== id));
-                  if (selectedId === id) setSelectedId(null);
-                }}
+                onSelect={openReceipt}
+                onToggleExclude={handleToggleExclude}
+                onDelete={handleDeleteReceipt}
               />
             )}
 
@@ -693,7 +814,7 @@ export function TallybookApp() {
                 onAddMessage={(msg) =>
                   setQaMessages((prev) => [...prev, msg])
                 }
-                onSelectReceipt={(id) => setSelectedId(id)}
+                onSelectReceipt={openReceipt}
                 byokKey={byokKey}
               />
             )}
@@ -728,8 +849,8 @@ export function TallybookApp() {
             )}
           </div>
 
-          {/* Sticky Receipt Inspector */}
-          <div className="lg:sticky lg:top-20 lg:col-span-4">
+          {/* Desktop Sticky Receipt Inspector */}
+          <aside className="hidden lg:sticky lg:top-20 lg:col-span-4 lg:block">
             <ReceiptInspector
               receipt={selectedReceipt}
               targetCurrency={targetCurrency}
@@ -741,9 +862,37 @@ export function TallybookApp() {
                 setActiveTab("ledger");
               }}
             />
-          </div>
+          </aside>
         </div>
       </main>
+
+      {/* Mobile / Tablet Slide-Over Receipt Inspector Sheet (< lg) */}
+      {mobileInspectorOpen && selectedReceipt && (
+        <div
+          className="fixed inset-0 z-50 flex flex-col justify-end bg-[#171614]/40 lg:hidden"
+          onClick={() => setMobileInspectorOpen(false)}
+        >
+          <div
+            className="animate-sheet-in max-h-[90dvh] overflow-y-auto rounded-t-2xl bg-[#F6F5F2] p-3 pb-6"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <ReceiptInspector
+              receipt={selectedReceipt}
+              targetCurrency={targetCurrency}
+              members={members}
+              isUpdatingFx={isRefreshingFx}
+              onUpdateField={handleUpdateField}
+              onJumpToReceipt={(id) => {
+                setSelectedId(id);
+                setActiveTab("ledger");
+              }}
+              onToggleExclude={handleToggleExclude}
+              onDelete={handleDeleteReceipt}
+              onCloseMobile={() => setMobileInspectorOpen(false)}
+            />
+          </div>
+        </div>
+      )}
 
       <PolicyModal
         open={policyOpen}

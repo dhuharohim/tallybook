@@ -2,15 +2,17 @@
 
 import { useState } from "react";
 import {
-  AlertTriangle,
   Check,
+  EyeOff,
   Maximize2,
   Minimize2,
   Plus,
   RefreshCw,
   Trash2,
+  X,
 } from "lucide-react";
 import { formatMoney } from "@/lib/fx";
+import { formatFlagLabel } from "@/lib/labels";
 import {
   EXPENSE_CATEGORIES,
   type ExpenseCategory,
@@ -31,9 +33,12 @@ interface ReceiptInspectorProps {
     needsFxRefresh?: boolean
   ) => void;
   onJumpToReceipt: (id: string) => void;
+  onToggleExclude?: (id: string) => void;
+  onDelete?: (id: string) => void;
+  onCloseMobile?: () => void;
 }
 
-function ConfidenceBadge({
+function ConfidenceMeta({
   score,
   isEdited,
   isMissing,
@@ -44,36 +49,31 @@ function ConfidenceBadge({
 }) {
   if (isEdited) {
     return (
-      <span className="inline-flex items-center gap-0.5 rounded bg-[#1E4FD8]/10 px-1.5 py-0.5 text-[10px] font-medium text-[#1E4FD8]">
-        <Check className="h-2.5 w-2.5" /> Verified
+      <span className="inline-flex items-center gap-1 text-[12px] font-medium text-[#1B49C8]">
+        <Check className="h-3.5 w-3.5" strokeWidth={1.5} />
+        Edited
       </span>
     );
   }
   if (isMissing) {
     return (
-      <span className="rounded bg-[#FEE2E2] px-1.5 py-0.5 text-[10px] font-medium text-[#B91C1C]">
+      <span className="inline-flex items-center gap-1.5 text-[12px] text-[#DC2626]">
+        <span className="h-1.5 w-1.5 rounded-full bg-[#DC2626]" />
         Missing
       </span>
     );
   }
   const pct = Math.round(score * 100);
-  if (score >= 0.85) {
-    return (
-      <span className="rounded bg-[#DCFCE7] px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-[#15803D]">
-        {pct}%
-      </span>
-    );
-  }
-  if (score >= 0.65) {
-    return (
-      <span className="rounded bg-[#FEF3C7] px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-[#B45309]">
-        {pct}%
-      </span>
-    );
-  }
+  const dot =
+    score >= 0.85
+      ? "bg-[#15803D]"
+      : score >= 0.65
+        ? "bg-[#B45309]"
+        : "bg-[#DC2626]";
   return (
-    <span className="rounded bg-[#FEE2E2] px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-[#B91C1C]">
-      Low {pct}%
+    <span className="inline-flex items-center gap-1.5 font-mono text-[12px] tabular-nums text-[#78716C]">
+      <span className={`h-1.5 w-1.5 rounded-full ${dot}`} />
+      {pct}%
     </span>
   );
 }
@@ -85,31 +85,32 @@ export function ReceiptInspector({
   isUpdatingFx,
   onUpdateField,
   onJumpToReceipt,
+  onToggleExclude,
+  onDelete,
+  onCloseMobile,
 }: ReceiptInspectorProps) {
   const [zoomed, setZoomed] = useState(false);
 
   if (!receipt) {
     return (
-      <div className="rounded-xl border border-[#E2E6EE] bg-white p-6 text-center">
-        <p className="text-sm font-medium text-[#141923]">Receipt inspector</p>
-        <p className="mt-1 text-xs text-[#5A6475]">
-          Select any receipt in the ledger to inspect its original image, verify field confidence scores, and edit values inline.
+      <div className="rounded-xl border border-[rgba(23,22,20,0.09)] bg-white p-6 text-center shadow-[0_1px_2px_rgba(23,22,20,0.04)]">
+        <p className="text-[14px] font-medium text-[#171614]">
+          Receipt inspector
+        </p>
+        <p className="mt-1 text-[13px] leading-5 text-[#57534E]">
+          Select any receipt in the ledger to compare the scanned image against extracted figures and historical exchange rates
         </p>
       </div>
     );
   }
 
   const isEdited = (key: string) => receipt.userEditedFields.includes(key);
-
   const lineSum = receipt.lineItems.reduce(
     (s, item) => s + (typeof item.amount === "number" ? item.amount : 0),
     0
   );
 
-  const handleLineItemChange = (
-    idx: number,
-    patch: Partial<LineItem>
-  ) => {
+  const handleLineItemChange = (idx: number, patch: Partial<LineItem>) => {
     const next = receipt.lineItems.map((item, i) =>
       i === idx ? { ...item, ...patch } : item
     );
@@ -144,9 +145,9 @@ export function ReceiptInspector({
     key: keyof FieldConfidence,
     isMissing: boolean
   ) => (
-    <div className="mb-1 flex items-center justify-between">
-      <label className="text-[11px] font-medium text-[#5A6475]">{label}</label>
-      <ConfidenceBadge
+    <div className="mb-1.5 flex items-center justify-between">
+      <label className="text-[12px] font-medium text-[#57534E]">{label}</label>
+      <ConfidenceMeta
         score={receipt.confidence[key]}
         isEdited={isEdited(key)}
         isMissing={isMissing}
@@ -155,57 +156,75 @@ export function ReceiptInspector({
   );
 
   return (
-    <div className="rounded-xl border border-[#E2E6EE] bg-white">
+    <div className="overflow-hidden rounded-xl border border-[rgba(23,22,20,0.1)] bg-white shadow-[0_1px_2px_rgba(23,22,20,0.05)]">
+      {/* Signature subtle perforated receipt edge */}
+      <div className="receipt-edge h-1.5 w-full bg-white" />
+
       {/* Header */}
-      <div className="flex items-center justify-between border-b border-[#E2E6EE] px-4 py-3">
-        <div>
+      <div className="flex items-center justify-between gap-2 border-b border-[rgba(23,22,20,0.08)] px-4 py-3">
+        <div className="min-w-0">
           <div className="flex items-center gap-2">
-            <span className="font-mono text-xs font-semibold text-[#1E4FD8]">
+            <span className="rounded bg-[#EFECE6] px-1.5 py-0.5 font-mono text-[12px] font-medium text-[#171614]">
               {receipt.id}
             </span>
-            <span className="truncate max-w-[200px] text-xs font-semibold text-[#141923]">
+            <span className="truncate text-[14px] font-medium text-[#171614]">
               {receipt.merchant || receipt.fileName}
             </span>
           </div>
-          <p className="mt-0.5 text-[11px] text-[#5A6475]">
-            Extracted via{" "}
-            <span className="font-mono text-[10px]">
-              {receipt.extractionModel}
-            </span>
+          <p className="mt-0.5 truncate font-mono text-[11px] text-[#78716C]">
+            {receipt.extractionModel}
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => setZoomed((z) => !z)}
-          className="inline-flex items-center gap-1 rounded-md border border-[#E2E6EE] px-2 py-1 text-[11px] text-[#5A6475] hover:bg-[#F7F8FA] hover:text-[#141923]"
-        >
-          {zoomed ? (
-            <>
-              <Minimize2 className="h-3 w-3" /> Fit
-            </>
-          ) : (
-            <>
-              <Maximize2 className="h-3 w-3" /> Zoom
-            </>
+
+        <div className="flex shrink-0 items-center gap-1">
+          <button
+            type="button"
+            onClick={() => setZoomed((z) => !z)}
+            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[rgba(23,22,20,0.1)] px-2.5 text-[12px] font-medium text-[#57534E] transition-colors duration-150 hover:bg-[#F6F5F2] hover:text-[#171614]"
+          >
+            {zoomed ? (
+              <>
+                <Minimize2 className="h-4 w-4" strokeWidth={1.5} />
+                Fit
+              </>
+            ) : (
+              <>
+                <Maximize2 className="h-4 w-4" strokeWidth={1.5} />
+                Zoom
+              </>
+            )}
+          </button>
+
+          {onCloseMobile && (
+            <button
+              type="button"
+              onClick={onCloseMobile}
+              aria-label="Close inspector"
+              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[rgba(23,22,20,0.1)] text-[#57534E] hover:bg-[#F6F5F2] hover:text-[#171614]"
+            >
+              <X className="h-4 w-4" strokeWidth={1.5} />
+            </button>
           )}
-        </button>
+        </div>
       </div>
 
-      {/* Receipt Preview */}
-      <div className="border-b border-[#E2E6EE] bg-[#F2F4F8] p-3">
+      {/* Physical Receipt Preview (Moment #1) */}
+      <div className="border-b border-[rgba(23,22,20,0.08)] bg-[#EFECE6] p-3">
         <div
-          className={`overflow-auto rounded-lg border border-[#DCE1EC] bg-white ${
-            zoomed ? "max-h-[440px]" : "max-h-[210px]"
+          className={`overflow-auto rounded-lg border border-[rgba(23,22,20,0.1)] bg-white ${
+            zoomed ? "max-h-[420px]" : "max-h-[220px]"
           }`}
         >
           {receipt.previewDataUrl ? (
             <img
               src={receipt.previewDataUrl}
               alt={receipt.fileName}
-              className={`mx-auto ${zoomed ? "w-full" : "max-h-[205px] object-contain"}`}
+              className={`mx-auto ${
+                zoomed ? "w-full" : "max-h-[212px] object-contain"
+              }`}
             />
           ) : (
-            <div className="p-8 text-center text-xs text-[#8A94A6]">
+            <div className="p-8 text-center text-[13px] text-[#78716C]">
               No preview available
             </div>
           )}
@@ -214,86 +233,90 @@ export function ReceiptInspector({
 
       {/* Audit & Policy Flags */}
       {receipt.flags.length > 0 && (
-        <div className="space-y-2 border-b border-[#E2E6EE] bg-[#FFFBEB] px-4 py-3">
-          {receipt.flags.map((flag) => (
-            <div
-              key={flag.id}
-              className={`rounded-lg border p-2.5 text-xs ${
-                flag.severity === "error"
-                  ? "border-[#FECACA] bg-[#FEF2F2] text-[#991B1B]"
-                  : "border-[#FDE68A] bg-[#FFFBEB] text-[#92400E]"
-              }`}
-            >
-              <div className="flex items-start gap-2">
-                <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                <div className="min-w-0 flex-1">
-                  <div className="font-semibold">
-                    {flag.code.replace(/_/g, " ")}
-                  </div>
-                  <p className="mt-0.5 leading-snug">{flag.message}</p>
-                  <div className="mt-2 flex flex-wrap gap-1.5">
-                    {flag.relatedReceiptId && (
+        <div className="space-y-2 border-b border-[rgba(23,22,20,0.08)] bg-[#FAF9F6] p-4">
+          {receipt.flags.map((flag) => {
+            const isError = flag.severity === "error";
+            return (
+              <div
+                key={flag.id}
+                className={`rounded-lg border p-3 text-[12px] ${
+                  isError
+                    ? "border-[#DC2626]/20 bg-[#FEF2F2] text-[#991B1B]"
+                    : "border-[#B45309]/20 bg-[#FFFBEB] text-[#92400E]"
+                }`}
+              >
+                <div className="flex items-center gap-2 font-medium">
+                  <span
+                    className={`h-1.5 w-1.5 rounded-full ${
+                      isError ? "bg-[#DC2626]" : "bg-[#B45309]"
+                    }`}
+                  />
+                  <span>{formatFlagLabel(flag.code)}</span>
+                </div>
+                <p className="mt-1 leading-5">{flag.message}</p>
+
+                <div className="mt-2.5 flex flex-wrap gap-2">
+                  {flag.relatedReceiptId && (
+                    <button
+                      type="button"
+                      onClick={() => onJumpToReceipt(flag.relatedReceiptId!)}
+                      className="h-7 rounded-md border border-current/25 bg-white px-2.5 text-[12px] font-medium transition-colors duration-150 hover:bg-white/80"
+                    >
+                      Open {flag.relatedReceiptId}
+                    </button>
+                  )}
+                  {(flag.code === "EXACT_DUPLICATE" ||
+                    flag.code === "LIKELY_DUPLICATE") &&
+                    !receipt.excluded && (
                       <button
                         type="button"
-                        onClick={() => onJumpToReceipt(flag.relatedReceiptId!)}
-                        className="rounded border border-current/25 bg-white/80 px-2 py-0.5 text-[11px] font-medium hover:bg-white"
+                        onClick={() =>
+                          onUpdateField(receipt.id, { excluded: true })
+                        }
+                        className="h-7 rounded-md bg-[#171614] px-2.5 text-[12px] font-medium text-white transition-colors duration-150 hover:bg-[#2E2C28]"
                       >
-                        View {flag.relatedReceiptId}
+                        Exclude duplicate
                       </button>
                     )}
-                    {(flag.code === "EXACT_DUPLICATE" ||
-                      flag.code === "LIKELY_DUPLICATE") &&
-                      !receipt.excluded && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            onUpdateField(receipt.id, { excluded: true })
-                          }
-                          className="rounded bg-[#991B1B] px-2 py-0.5 text-[11px] font-medium text-white hover:bg-[#7F1D1D]"
-                        >
-                          Exclude duplicate
-                        </button>
+                  {flag.code === "TOTAL_MISMATCH" && lineSum > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const fixedTotal =
+                          receipt.tax !== null
+                            ? Math.round((lineSum + receipt.tax) * 100) / 100
+                            : Math.round(lineSum * 100) / 100;
+                        onUpdateField(
+                          receipt.id,
+                          { total: fixedTotal },
+                          "total",
+                          true
+                        );
+                      }}
+                      className="h-7 rounded-md bg-[#171614] px-2.5 text-[12px] font-medium text-white transition-colors duration-150 hover:bg-[#2E2C28]"
+                    >
+                      Use line sum{" "}
+                      {formatMoney(
+                        receipt.tax !== null ? lineSum + receipt.tax : lineSum,
+                        receipt.currency
                       )}
-                    {flag.code === "TOTAL_MISMATCH" && lineSum > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const fixedTotal =
-                            receipt.tax !== null
-                              ? Math.round((lineSum + receipt.tax) * 100) / 100
-                              : Math.round(lineSum * 100) / 100;
-                          onUpdateField(
-                            receipt.id,
-                            { total: fixedTotal },
-                            "total",
-                            true
-                          );
-                        }}
-                        className="rounded bg-[#141923] px-2 py-0.5 text-[11px] font-medium text-white hover:bg-[#2A3241]"
-                      >
-                        Set total to{" "}
-                        {formatMoney(
-                          receipt.tax !== null ? lineSum + receipt.tax : lineSum,
-                          receipt.currency
-                        )}
-                      </button>
-                    )}
-                  </div>
+                    </button>
+                  )}
                 </div>
               </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       )}
 
       {/* Editable Fields */}
-      <div className="space-y-3 p-4 text-xs">
+      <div className="space-y-4 p-4">
         <div>
           {fieldLabel("Merchant", "merchant", !receipt.merchant)}
           <input
             type="text"
             value={receipt.merchant ?? ""}
-            placeholder="Enter merchant name"
+            placeholder="Merchant name"
             onChange={(e) =>
               onUpdateField(
                 receipt.id,
@@ -302,11 +325,11 @@ export function ReceiptInspector({
                 false
               )
             }
-            className="w-full rounded-md border border-[#D4DAE5] px-2.5 py-1.5 text-xs text-[#141923] focus:border-[#1E4FD8] focus:outline-none"
+            className="h-10 w-full rounded-lg border border-[rgba(23,22,20,0.14)] bg-white px-3 text-[13px] text-[#171614] transition-colors duration-150 focus:border-[#1B49C8] focus:outline-none sm:h-9"
           />
         </div>
 
-        <div className="grid grid-cols-2 gap-2.5">
+        <div className="grid grid-cols-2 gap-3">
           <div>
             {fieldLabel("Receipt date", "date", !receipt.date)}
             <input
@@ -320,7 +343,7 @@ export function ReceiptInspector({
                   true
                 )
               }
-              className="w-full rounded-md border border-[#D4DAE5] px-2 py-1.5 font-mono text-xs text-[#141923] focus:border-[#1E4FD8] focus:outline-none"
+              className="h-10 w-full rounded-lg border border-[rgba(23,22,20,0.14)] bg-white px-2.5 font-mono text-[13px] text-[#171614] transition-colors duration-150 focus:border-[#1B49C8] focus:outline-none sm:h-9"
             />
           </div>
 
@@ -338,9 +361,9 @@ export function ReceiptInspector({
                   false
                 )
               }
-              className="w-full rounded-md border border-[#D4DAE5] bg-white px-2 py-1.5 text-xs text-[#141923] focus:border-[#1E4FD8] focus:outline-none"
+              className="h-10 w-full rounded-lg border border-[rgba(23,22,20,0.14)] bg-white px-2.5 text-[13px] text-[#171614] transition-colors duration-150 focus:border-[#1B49C8] focus:outline-none sm:h-9"
             >
-              <option value="">Select category…</option>
+              <option value="">Select category</option>
               {EXPENSE_CATEGORIES.map((c) => (
                 <option key={c} value={c}>
                   {c}
@@ -350,7 +373,7 @@ export function ReceiptInspector({
           </div>
         </div>
 
-        <div className="grid grid-cols-3 gap-2.5">
+        <div className="grid grid-cols-3 gap-3">
           <div>
             {fieldLabel("Total", "total", receipt.total === null)}
             <input
@@ -370,7 +393,7 @@ export function ReceiptInspector({
                   true
                 );
               }}
-              className="w-full rounded-md border border-[#D4DAE5] px-2 py-1.5 font-mono text-xs tabular-nums text-[#141923] focus:border-[#1E4FD8] focus:outline-none"
+              className="h-10 w-full rounded-lg border border-[rgba(23,22,20,0.14)] bg-white px-2.5 font-mono text-[13px] tabular-nums text-[#171614] transition-colors duration-150 focus:border-[#1B49C8] focus:outline-none sm:h-9"
             />
           </div>
 
@@ -389,7 +412,7 @@ export function ReceiptInspector({
                   true
                 )
               }
-              className="w-full rounded-md border border-[#D4DAE5] px-2 py-1.5 font-mono text-xs uppercase text-[#141923] focus:border-[#1E4FD8] focus:outline-none"
+              className="h-10 w-full rounded-lg border border-[rgba(23,22,20,0.14)] bg-white px-2.5 font-mono text-[13px] uppercase text-[#171614] transition-colors duration-150 focus:border-[#1B49C8] focus:outline-none sm:h-9"
             />
           </div>
 
@@ -409,49 +432,54 @@ export function ReceiptInspector({
                   true
                 );
               }}
-              className="w-full rounded-md border border-[#D4DAE5] px-2 py-1.5 font-mono text-xs tabular-nums text-[#141923] focus:border-[#1E4FD8] focus:outline-none"
+              className="h-10 w-full rounded-lg border border-[rgba(23,22,20,0.14)] bg-white px-2.5 font-mono text-[13px] tabular-nums text-[#171614] transition-colors duration-150 focus:border-[#1B49C8] focus:outline-none sm:h-9"
             />
           </div>
         </div>
 
-        {/* FX Conversion Proof Box */}
-        <div className="rounded-lg border border-[#E2E6EE] bg-[#F7F8FA] p-3">
+        {/* Historical FX Conversion Box */}
+        <div className="rounded-lg border border-[rgba(23,22,20,0.08)] bg-[#F6F5F2] p-3">
           <div className="flex items-center justify-between">
-            <span className="text-[11px] font-medium text-[#5A6475]">
-              Historical conversion ({targetCurrency})
+            <span className="text-[12px] text-[#57534E]">
+              Converted ({targetCurrency})
             </span>
             {isUpdatingFx && (
-              <RefreshCw className="h-3 w-3 animate-spin text-[#1E4FD8]" />
+              <RefreshCw
+                className="h-4 w-4 animate-spin text-[#1B49C8]"
+                strokeWidth={1.5}
+              />
             )}
           </div>
           {receipt.fx ? (
-            <div className="mt-1 flex items-baseline justify-between">
-              <span className="font-mono text-base font-semibold tabular-nums text-[#141923]">
+            <div className="mt-1 flex flex-wrap items-baseline justify-between gap-2">
+              <span className="font-mono text-[18px] font-medium tabular-nums text-[#171614]">
                 {formatMoney(receipt.fx.convertedTotal, targetCurrency)}
               </span>
-              <span className="font-mono text-[10px] text-[#5A6475]">
-                1 {receipt.fx.from} = {receipt.fx.rate.toFixed(5)} {receipt.fx.to} ({receipt.fx.rateDate}, {receipt.fx.source})
+              <span className="font-mono text-[11px] tabular-nums text-[#78716C]">
+                1 {receipt.fx.from} = {receipt.fx.rate.toFixed(5)}{" "}
+                {receipt.fx.to} ({receipt.fx.rateDate}, {receipt.fx.source})
               </span>
             </div>
           ) : (
-            <p className="mt-1 text-[11px] text-[#8A94A6]">
-              {receipt.fxError || "Enter total and 3-letter currency code to compute historical rate."}
+            <p className="mt-1 text-[12px] text-[#78716C]">
+              {receipt.fxError ||
+                "Enter total and currency to fetch historical rate"}
             </p>
           )}
         </div>
 
-        {/* Payer for Split Costs */}
+        {/* Payer */}
         {members.length > 0 && (
           <div>
-            <label className="mb-1 block text-[11px] font-medium text-[#5A6475]">
-              Paid by (for cost split)
+            <label className="mb-1.5 block text-[12px] font-medium text-[#57534E]">
+              Paid by
             </label>
             <select
               value={receipt.paidBy}
               onChange={(e) =>
                 onUpdateField(receipt.id, { paidBy: e.target.value })
               }
-              className="w-full rounded-md border border-[#D4DAE5] bg-white px-2.5 py-1.5 text-xs text-[#141923] focus:border-[#1E4FD8] focus:outline-none"
+              className="h-10 w-full rounded-lg border border-[rgba(23,22,20,0.14)] bg-white px-3 text-[13px] text-[#171614] focus:border-[#1B49C8] focus:outline-none sm:h-9"
             >
               {members.map((m) => (
                 <option key={m} value={m}>
@@ -463,34 +491,39 @@ export function ReceiptInspector({
         )}
 
         {/* Line Items */}
-        <div className="border-t border-[#E2E6EE] pt-3">
+        <div className="border-t border-[rgba(23,22,20,0.08)] pt-4">
           <div className="mb-2 flex items-center justify-between">
-            <span className="text-[11px] font-semibold text-[#141923]">
-              Line items ({receipt.lineItems.length})
+            <span className="text-[13px] font-medium text-[#171614]">
+              Line items{" "}
+              <span className="font-mono text-[12px] text-[#78716C]">
+                {receipt.lineItems.length}
+              </span>
             </span>
             <button
               type="button"
               onClick={handleAddLineItem}
-              className="inline-flex items-center gap-1 text-[11px] font-medium text-[#1E4FD8] hover:underline"
+              className="inline-flex items-center gap-1 text-[12px] font-medium text-[#1B49C8] hover:underline"
             >
-              <Plus className="h-3 w-3" /> Add line
+              <Plus className="h-4 w-4" strokeWidth={1.5} />
+              Add line
             </button>
           </div>
+
           {receipt.lineItems.length === 0 ? (
-            <p className="text-[11px] text-[#8A94A6]">
-              No individual line items extracted.
+            <p className="text-[12px] text-[#78716C]">
+              No individual line items extracted
             </p>
           ) : (
-            <div className="space-y-1.5">
+            <div className="space-y-2">
               {receipt.lineItems.map((item, idx) => (
-                <div key={idx} className="flex items-center gap-1.5">
+                <div key={idx} className="flex items-center gap-2">
                   <input
                     type="text"
                     value={item.description}
                     onChange={(e) =>
                       handleLineItemChange(idx, { description: e.target.value })
                     }
-                    className="min-w-0 flex-1 rounded border border-[#E2E6EE] px-2 py-1 text-[11px] text-[#141923] focus:border-[#1E4FD8] focus:outline-none"
+                    className="h-9 min-w-0 flex-1 rounded-lg border border-[rgba(23,22,20,0.12)] px-2.5 text-[12px] text-[#171614] focus:border-[#1B49C8] focus:outline-none"
                   />
                   <input
                     type="number"
@@ -502,26 +535,56 @@ export function ReceiptInspector({
                           e.target.value === "" ? null : Number(e.target.value),
                       })
                     }
-                    className="w-20 rounded border border-[#E2E6EE] px-2 py-1 text-right font-mono text-[11px] tabular-nums text-[#141923] focus:border-[#1E4FD8] focus:outline-none"
+                    className="h-9 w-24 rounded-lg border border-[rgba(23,22,20,0.12)] px-2.5 text-right font-mono text-[12px] tabular-nums text-[#171614] focus:border-[#1B49C8] focus:outline-none"
                   />
                   <button
                     type="button"
                     onClick={() => handleRemoveLineItem(idx)}
-                    className="rounded p-1 text-[#8A94A6] hover:bg-[#FEE2E2] hover:text-[#B91C1C]"
+                    aria-label="Remove line item"
+                    className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-[#78716C] hover:bg-[#FEF2F2] hover:text-[#DC2626]"
                   >
-                    <Trash2 className="h-3 w-3" />
+                    <Trash2 className="h-4 w-4" strokeWidth={1.5} />
                   </button>
                 </div>
               ))}
-              <div className="flex items-center justify-between pt-1 text-[11px] text-[#5A6475]">
-                <span>Sum of line items</span>
-                <span className="font-mono font-medium tabular-nums text-[#141923]">
+              <div className="flex items-center justify-between pt-2 text-[12px] text-[#57534E]">
+                <span>Line items sum</span>
+                <span className="font-mono font-medium tabular-nums text-[#171614]">
                   {formatMoney(lineSum, receipt.currency)}
                 </span>
               </div>
             </div>
           )}
         </div>
+
+        {/* Mobile quick actions inside drawer */}
+        {(onToggleExclude || onDelete) && (
+          <div className="flex items-center gap-2 border-t border-[rgba(23,22,20,0.08)] pt-4 lg:hidden">
+            {onToggleExclude && (
+              <button
+                type="button"
+                onClick={() => onToggleExclude(receipt.id)}
+                className="inline-flex h-10 flex-1 items-center justify-center gap-2 rounded-lg border border-[rgba(23,22,20,0.14)] bg-[#F6F5F2] text-[13px] font-medium text-[#171614]"
+              >
+                <EyeOff className="h-4 w-4" strokeWidth={1.5} />
+                {receipt.excluded ? "Include in totals" : "Exclude receipt"}
+              </button>
+            )}
+            {onDelete && (
+              <button
+                type="button"
+                onClick={() => {
+                  onDelete(receipt.id);
+                  onCloseMobile?.();
+                }}
+                className="inline-flex h-10 items-center justify-center gap-2 rounded-lg border border-[#DC2626]/20 bg-[#FEF2F2] px-4 text-[13px] font-medium text-[#DC2626]"
+              >
+                <Trash2 className="h-4 w-4" strokeWidth={1.5} />
+                Delete
+              </button>
+            )}
+          </div>
+        )}
       </div>
     </div>
   );

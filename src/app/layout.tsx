@@ -1,23 +1,29 @@
-import type { Metadata } from "next";
-import { Plus_Jakarta_Sans, JetBrains_Mono } from "next/font/google";
+import type { Metadata, Viewport } from "next";
+import { IBM_Plex_Sans, IBM_Plex_Mono } from "next/font/google";
 import "./globals.css";
 
-const plusJakarta = Plus_Jakarta_Sans({
+const plexSans = IBM_Plex_Sans({
   subsets: ["latin"],
   variable: "--font-sans",
-  weight: ["400", "500", "600", "700"],
-});
-
-const jetbrainsMono = JetBrains_Mono({
-  subsets: ["latin"],
-  variable: "--font-mono",
   weight: ["400", "500", "600"],
 });
 
+const plexMono = IBM_Plex_Mono({
+  subsets: ["latin"],
+  variable: "--font-mono",
+  weight: ["400", "500"],
+});
+
 export const metadata: Metadata = {
-  title: "Tallybook — Multilingual Receipt & Expense Report Workbench",
+  title: "Tallybook — Receipt audit and expense reports",
   description:
-    "Turn photos, PDFs, and screenshots of receipts in any language or currency into an audited, single-currency expense report with historical FX rates, flag checks, source-linked Q&A, cost splitting, and CSV/PDF export.",
+    "Turn photos, PDFs, and screenshots of receipts in any language or currency into an audited single-currency expense report with historical FX rates, flag checks, source-linked Q&A, cost splitting, and CSV/PDF export.",
+};
+
+export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+  themeColor: "#F6F5F2",
 };
 
 export default function RootLayout({
@@ -26,8 +32,8 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" className={`${plusJakarta.variable} ${jetbrainsMono.variable}`}>
-      <body className="min-h-screen bg-[#F7F8FA] text-[#141923] font-sans antialiased selection:bg-[#1E4FD8]/15 selection:text-[#141923]">
+    <html lang="en" className={`${plexSans.variable} ${plexMono.variable}`}>
+      <body className="min-h-screen bg-[#F6F5F2] text-[#171614] font-sans antialiased selection:bg-[#1B49C8]/15 selection:text-[#171614]">
         {children}
       </body>
     </html>

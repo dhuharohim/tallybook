@@ -1,27 +1,63 @@
 @import "tailwindcss";
 
 @theme inline {
-  --font-sans: var(--font-sans), "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
-  --font-mono: var(--font-mono), "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+  --font-sans: var(--font-sans), "IBM Plex Sans", system-ui, -apple-system, sans-serif;
+  --font-mono: var(--font-mono), "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
 }
 
 :root {
-  --paper: #f7f8fa;
+  --paper: #f6f5f2;
   --surface: #ffffff;
-  --ink: #141923;
-  --ink-muted: #5a6475;
-  --line: #e2e6ee;
-  --cobalt: #1e4fd8;
+  --raised: #efece6;
+  --ink: #171614;
+  --ink-secondary: #57534e;
+  --ink-muted: #78716c;
+  --hairline: rgba(23, 22, 20, 0.09);
+  --hairline-strong: rgba(23, 22, 20, 0.16);
+  --accent: #1b49c8;
+  --accent-hover: #153ba3;
+  --ok: #15803d;
+  --warn: #b45309;
+  --err: #dc2626;
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .tabular-nums {
   font-variant-numeric: tabular-nums;
 }
 
-/* Subtle custom scrollbars for ledger tables and receipt inspector */
+/* Signature subtle ledger perforation hairline */
+.receipt-edge {
+  background-image: radial-gradient(circle at 6px 0, var(--paper) 3px, transparent 3.5px);
+  background-size: 12px 6px;
+  background-repeat: repeat-x;
+}
+
+@keyframes sheet-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-sheet-in {
+  animation: sheet-in 240ms var(--ease-out) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-sheet-in {
+    animation: none;
+  }
+}
+
+/* Quiet scrollbars */
 ::-webkit-scrollbar {
-  width: 7px;
-  height: 7px;
+  width: 6px;
+  height: 6px;
 }
 
 ::-webkit-scrollbar-track {
@@ -29,10 +65,10 @@
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #cbd2df;
-  border-radius: 4px;
+  background: rgba(23, 22, 20, 0.18);
+  border-radius: 3px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #9aa5b8;
+  background: rgba(23, 22, 20, 0.3);
 }

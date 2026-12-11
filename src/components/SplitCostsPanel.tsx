@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { ArrowRight, Plus, Users, X } from "lucide-react";
+import { ArrowRight, Plus, X } from "lucide-react";
 import { formatMoney } from "@/lib/fx";
 import type { ReceiptRecord, SplitSummary } from "@/lib/types";
 
@@ -38,33 +38,31 @@ export function SplitCostsPanel({
 
   return (
     <div className="space-y-4">
-      {/* Members & Settlement Summary */}
-      <div className="grid gap-4 lg:grid-cols-2">
-        <div className="rounded-xl border border-[#E2E6EE] bg-white p-4">
-          <div className="flex items-center gap-2">
-            <Users className="h-4 w-4 text-[#1E4FD8]" />
-            <h3 className="text-sm font-semibold text-[#141923]">
-              Team members
-            </h3>
-          </div>
-          <p className="mt-0.5 text-xs text-[#5A6475]">
-            Add everyone sharing this trip or event budget.
+      <div className="grid gap-4 lg:grid-cols-12">
+        {/* Members & Balances */}
+        <div className="rounded-xl border border-[rgba(23,22,20,0.09)] bg-white p-5 shadow-[0_1px_2px_rgba(23,22,20,0.04)] lg:col-span-7">
+          <h3 className="text-[15px] font-medium text-[#171614]">
+            Team members
+          </h3>
+          <p className="mt-0.5 text-[12px] text-[#57534E]">
+            People sharing this trip or event budget
           </p>
 
-          <div className="mt-3 flex flex-wrap gap-1.5">
+          <div className="mt-3 flex flex-wrap gap-2">
             {members.map((m) => (
               <span
                 key={m}
-                className="inline-flex items-center gap-1 rounded-md border border-[#E2E6EE] bg-[#F7F8FA] px-2.5 py-1 text-xs font-medium text-[#141923]"
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[rgba(23,22,20,0.1)] bg-[#F6F5F2] px-3 text-[13px] font-medium text-[#171614]"
               >
                 {m}
                 {members.length > 1 && (
                   <button
                     type="button"
                     onClick={() => onRemoveMember(m)}
-                    className="text-[#8A94A6] hover:text-[#B91C1C]"
+                    aria-label={`Remove ${m}`}
+                    className="text-[#78716C] hover:text-[#DC2626]"
                   >
-                    <X className="h-3 w-3" />
+                    <X className="h-3.5 w-3.5" strokeWidth={1.5} />
                   </button>
                 )}
               </span>
@@ -76,35 +74,38 @@ export function SplitCostsPanel({
               type="text"
               value={newName}
               onChange={(e) => setNewName(e.target.value)}
-              placeholder="Add person name…"
-              className="flex-1 rounded-md border border-[#D4DAE5] px-2.5 py-1.5 text-xs text-[#141923] focus:border-[#1E4FD8] focus:outline-none"
+              placeholder="Add person"
+              className="h-10 flex-1 rounded-lg border border-[rgba(23,22,20,0.14)] px-3 text-[13px] text-[#171614] placeholder:text-[#78716C] focus:border-[#1B49C8] focus:outline-none sm:h-9"
             />
             <button
               type="submit"
-              className="inline-flex items-center gap-1 rounded-md bg-[#141923] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#2A3241]"
+              className="inline-flex h-10 items-center gap-1.5 rounded-lg bg-[#171614] px-3.5 text-[13px] font-medium text-white transition-colors duration-150 hover:bg-[#2E2C28] sm:h-9"
             >
-              <Plus className="h-3.5 w-3.5" /> Add
+              <Plus className="h-4 w-4" strokeWidth={1.5} />
+              Add
             </button>
           </form>
 
-          {/* Balances */}
-          <div className="mt-4 divide-y divide-[#EDF0F5] border-t border-[#E2E6EE] text-xs">
+          <div className="mt-4 divide-y divide-[rgba(23,22,20,0.08)] border-t border-[rgba(23,22,20,0.08)] text-[13px]">
             {split.balances.map((b) => (
-              <div key={b.member} className="flex items-center justify-between py-2">
+              <div
+                key={b.member}
+                className="flex flex-wrap items-center justify-between gap-2 py-2.5"
+              >
                 <div>
-                  <span className="font-medium text-[#141923]">{b.member}</span>
-                  <span className="ml-2 text-[11px] text-[#5A6475]">
+                  <span className="font-medium text-[#171614]">{b.member}</span>
+                  <span className="ml-2 font-mono text-[12px] tabular-nums text-[#78716C]">
                     paid {formatMoney(b.paid, split.currency)} / share{" "}
                     {formatMoney(b.share, split.currency)}
                   </span>
                 </div>
                 <span
-                  className={`font-mono font-semibold tabular-nums ${
+                  className={`font-mono font-medium tabular-nums ${
                     b.net > 0
                       ? "text-[#15803D]"
                       : b.net < 0
-                        ? "text-[#B91C1C]"
-                        : "text-[#5A6475]"
+                        ? "text-[#DC2626]"
+                        : "text-[#78716C]"
                   }`}
                 >
                   {b.net > 0 ? "+" : ""}
@@ -115,36 +116,38 @@ export function SplitCostsPanel({
           </div>
         </div>
 
-        {/* Who Owes Whom */}
-        <div className="rounded-xl border border-[#E2E6EE] bg-white p-4">
-          <h3 className="text-sm font-semibold text-[#141923]">
+        {/* Settlement Transfers */}
+        <div className="rounded-xl border border-[rgba(23,22,20,0.09)] bg-white p-5 shadow-[0_1px_2px_rgba(23,22,20,0.04)] lg:col-span-5">
+          <h3 className="text-[15px] font-medium text-[#171614]">
             Who owes whom
           </h3>
-          <p className="mt-0.5 text-xs text-[#5A6475]">
-            Minimum transfers required to settle{" "}
-            <span className="font-mono font-medium text-[#141923]">
+          <p className="mt-0.5 text-[12px] text-[#57534E]">
+            Minimum transfers across{" "}
+            <span className="font-mono font-medium tabular-nums text-[#171614]">
               {formatMoney(split.totalShared, split.currency)}
-            </span>{" "}
-            in {split.currency}.
+            </span>
           </p>
 
           {split.transfers.length === 0 ? (
-            <div className="mt-6 rounded-lg border border-[#E2E6EE] bg-[#F7F8FA] p-4 text-center text-xs text-[#5A6475]">
-              All balances are settled. Assign payers below to calculate reimbursements.
+            <div className="mt-5 rounded-lg border border-[rgba(23,22,20,0.08)] bg-[#FAF9F6] p-4 text-center text-[13px] text-[#57534E]">
+              All balances are settled
             </div>
           ) : (
             <div className="mt-4 space-y-2">
               {split.transfers.map((t, i) => (
                 <div
                   key={`${t.from}-${t.to}-${i}`}
-                  className="flex items-center justify-between rounded-lg border border-[#DCFCE7] bg-[#F0FDF4] px-3.5 py-2.5 text-xs"
+                  className="flex items-center justify-between rounded-lg border border-[rgba(23,22,20,0.09)] bg-[#FAF9F6] px-3.5 py-3 text-[13px]"
                 >
-                  <div className="flex items-center gap-2 font-medium text-[#141923]">
+                  <div className="flex items-center gap-2 font-medium text-[#171614]">
                     <span>{t.from}</span>
-                    <ArrowRight className="h-3.5 w-3.5 text-[#15803D]" />
+                    <ArrowRight
+                      className="h-4 w-4 text-[#78716C]"
+                      strokeWidth={1.5}
+                    />
                     <span>{t.to}</span>
                   </div>
-                  <span className="font-mono text-sm font-semibold tabular-nums text-[#15803D]">
+                  <span className="font-mono font-medium tabular-nums text-[#15803D]">
                     {formatMoney(t.amount, split.currency)}
                   </span>
                 </div>
@@ -154,49 +157,49 @@ export function SplitCostsPanel({
         </div>
       </div>
 
-      {/* Per-Receipt Split Assignment */}
-      <div className="rounded-xl border border-[#E2E6EE] bg-white">
-        <div className="border-b border-[#E2E6EE] px-4 py-3">
-          <h3 className="text-sm font-semibold text-[#141923]">
-            Receipt cost assignment
+      {/* Per-Receipt Assignment */}
+      <div className="rounded-xl border border-[rgba(23,22,20,0.09)] bg-white shadow-[0_1px_2px_rgba(23,22,20,0.04)]">
+        <div className="border-b border-[rgba(23,22,20,0.08)] px-5 py-4">
+          <h3 className="text-[15px] font-medium text-[#171614]">
+            Receipt assignment
           </h3>
-          <p className="text-xs text-[#5A6475]">
-            Pick who paid each receipt and who splits it.
+          <p className="mt-0.5 text-[12px] text-[#57534E]">
+            Choose who paid each receipt and who splits it
           </p>
         </div>
 
         {includedReceipts.length === 0 ? (
-          <div className="p-6 text-center text-xs text-[#5A6475]">
-            No included receipts with converted totals yet.
+          <div className="p-6 text-center text-[13px] text-[#57534E]">
+            No included receipts with converted totals yet
           </div>
         ) : (
-          <div className="divide-y divide-[#EDF0F5]">
+          <div className="divide-y divide-[rgba(23,22,20,0.08)]">
             {includedReceipts.map((r) => (
               <div
                 key={r.id}
-                className="flex flex-col gap-2 px-4 py-3 text-xs sm:flex-row sm:items-center sm:justify-between"
+                className="flex flex-col gap-3 px-5 py-3.5 text-[13px] sm:flex-row sm:items-center sm:justify-between"
               >
                 <div className="min-w-0">
-                  <span className="font-mono font-medium text-[#1E4FD8]">
+                  <span className="font-mono text-[12px] font-medium text-[#1B49C8]">
                     {r.id}
                   </span>{" "}
-                  <span className="font-medium text-[#141923]">
+                  <span className="font-medium text-[#171614]">
                     {r.merchant || r.fileName}
                   </span>{" "}
-                  <span className="font-mono tabular-nums text-[#5A6475]">
-                    ({formatMoney(r.fx!.convertedTotal, split.currency)})
+                  <span className="font-mono tabular-nums text-[#57534E]">
+                    {formatMoney(r.fx!.convertedTotal, split.currency)}
                   </span>
                 </div>
 
                 <div className="flex flex-wrap items-center gap-3">
-                  <label className="inline-flex items-center gap-1.5 text-[11px] text-[#5A6475]">
-                    Paid by
+                  <label className="inline-flex items-center gap-2 text-[12px] text-[#57534E]">
+                    <span>Paid by</span>
                     <select
                       value={r.paidBy}
                       onChange={(e) =>
                         onUpdateReceiptSplit(r.id, { paidBy: e.target.value })
                       }
-                      className="rounded border border-[#D4DAE5] bg-white px-2 py-1 text-xs text-[#141923]"
+                      className="h-9 rounded-lg border border-[rgba(23,22,20,0.14)] bg-white px-2.5 text-[12px] text-[#171614] sm:h-8"
                     >
                       {members.map((m) => (
                         <option key={m} value={m}>
@@ -221,10 +224,10 @@ export function SplitCostsPanel({
                               splitAmong: next.length > 0 ? next : [m],
                             });
                           }}
-                          className={`rounded px-2 py-0.5 text-[11px] font-medium transition ${
+                          className={`h-8 rounded-md px-2.5 text-[12px] font-medium transition-colors duration-150 ${
                             active
-                              ? "bg-[#1E4FD8] text-white"
-                              : "border border-[#E2E6EE] bg-[#F7F8FA] text-[#5A6475]"
+                              ? "bg-[#171614] text-white"
+                              : "border border-[rgba(23,22,20,0.1)] bg-[#F6F5F2] text-[#57534E] hover:text-[#171614]"
                           }`}
                         >
                           {m}
