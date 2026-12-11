@@ -14,6 +14,35 @@ export function roundCurrency(amount: number, currency: string): number {
   return Object.is(rounded, -0) ? 0 : rounded;
 }
 
+/**
+ * Formats an FX rate with adaptive precision so small rates (e.g. IDR -> USD ~0.000061)
+ * never collapse to 0.0001, while normal rates stay compact.
+ */
+export function formatFxRate(rate: number): string {
+  if (!Number.isFinite(rate) || rate <= 0) return "—";
+  if (rate < 0.001) return rate.toFixed(6);
+  if (rate < 0.1) return rate.toFixed(5);
+  if (rate >= 100) return rate.toFixed(2);
+  return rate.toFixed(4);
+}
+
+/**
+ * Converts a user-entered FX rate (either direct `1 FROM = x TO` or reversed `1 TO = x FROM`)
+ * into a full-precision forward multiplier (`1 FROM = forward TO`) with zero premature rounding.
+ */
+export function resolveForwardFxRate(
+  enteredRate: number,
+  isReversed: boolean
+): number | null {
+  if (!Number.isFinite(enteredRate) || enteredRate <= 0) return null;
+  return isReversed ? 1 / enteredRate : enteredRate;
+}
+
+export function invertFxRate(rate: number): number | null {
+  if (!Number.isFinite(rate) || rate <= 0) return null;
+  return 1 / rate;
+}
+
 export function formatMoney(amount: number | null, currency: string | null): string {
   if (amount === null || Number.isNaN(amount)) return "—";
   const code = (currency || "USD").toUpperCase();

@@ -10,9 +10,15 @@ import {
   EyeOff,
   Loader2,
   Receipt,
+  RotateCcw,
   Search,
   Trash2,
 } from "lucide-react";
+import {
+  DateRangePicker,
+  EMPTY_DATE_FILTER,
+  type DateFilterValue,
+} from "@/components/ui/DateRangePicker";
 import {
   Badge,
   Button,
@@ -20,7 +26,7 @@ import {
   Select,
   TallyCard,
 } from "@/components/ui/primitives";
-import { formatMoney } from "@/lib/fx";
+import { formatFxRate, formatMoney } from "@/lib/fx";
 import { formatFlagLabel } from "@/lib/labels";
 import { EXPENSE_CATEGORIES, type ReceiptRecord } from "@/lib/types";
 
@@ -101,9 +107,7 @@ export function LedgerTable({
 }: LedgerTableProps) {
   const [filter, setFilter] = useState<LedgerFilter>("all");
   const [categoryFilter, setCategoryFilter] = useState<string>("all");
-  const [dateFilter, setDateFilter] = useState<string>("all");
-  const [dateFrom, setDateFrom] = useState<string>("");
-  const [dateTo, setDateTo] = useState<string>("");
+  const [dateFilter, setDateFilter] = useState<DateFilterValue>(EMPTY_DATE_FILTER);
   const [search, setSearch] = useState("");
   const [sortKey, setSortKey] = useState<SortKey>("id");
   const [sortDir, setSortDir] = useState<SortDir>("asc");
@@ -159,17 +163,12 @@ export function LedgerTable({
         }
       }
 
-      if (dateFilter !== "all") {
-        if (dateFilter === "missing") {
-          if (r.date !== null) return false;
-        } else if (dateFilter === "custom") {
-          if (!r.date) return false;
-          if (dateFrom && r.date < dateFrom) return false;
-          if (dateTo && r.date > dateTo) return false;
-        } else {
-          // YYYY-MM exact month filter
-          if (!r.date || !r.date.startsWith(dateFilter)) return false;
-        }
+      if (dateFilter.mode === "missing") {
+        if (r.date !== null) return false;
+      } else if (dateFilter.mode === "range") {
+        if (!r.date) return false;
+        if (dateFilter.from && r.date < dateFilter.from) return false;
+        if (dateFilter.to && r.date > dateFilter.to) return false;
       }
 
       if (search.trim()) {
@@ -209,8 +208,6 @@ export function LedgerTable({
     filter,
     categoryFilter,
     dateFilter,
-    dateFrom,
-    dateTo,
     search,
     sortKey,
     sortDir,
@@ -230,13 +227,24 @@ export function LedgerTable({
     filter,
     categoryFilter,
     dateFilter,
-    dateFrom,
-    dateTo,
     search,
     pageSize,
     sortKey,
     sortDir,
   ]);
+
+  const hasActiveFilters =
+    filter !== "all" ||
+    categoryFilter !== "all" ||
+    dateFilter.mode !== "all" ||
+    search.trim().length > 0;
+
+  const resetAllFilters = () => {
+    setFilter("all");
+    setCategoryFilter("all");
+    setDateFilter(EMPTY_DATE_FILTER);
+    setSearch("");
+  };
 
   useEffect(() => {
     if (page > totalPages) setPage(totalPages);
@@ -297,122 +305,93 @@ export function LedgerTable({
 
   return (
     <TallyCard variant="default" pattern="ledger-grid">
-      {/* Status Chips + Category Filter + Search Bar */}
-      <div className="flex flex-col gap-3 border-b border-[rgba(20,19,17,0.08)] bg-[#FAF8F4]/85 p-3.5 sm:px-4">
-        <div className="flex flex-col gap-2.5 lg:flex-row lg:items-center lg:justify-between">
-          <div className="no-scrollbar -mx-1 flex items-center gap-1 overflow-x-auto px-1 pb-0.5 lg:pb-0">
-            {filterChips.map((chip) => {
-              const active = filter === chip.id;
-              return (
-                <button
-                  key={chip.id}
-                  type="button"
-                  onClick={() => setFilter(chip.id)}
-                  className={`inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 text-[12px] font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0D5C46]/35 ${
-                    active
-                      ? "border-[#0D5C46]/25 bg-[#0D5C46] text-white shadow-[0_1px_2px_rgba(13,92,70,0.2)]"
-                      : "border-transparent bg-transparent text-[#524E48] hover:border-[rgba(20,19,17,0.08)] hover:bg-white hover:text-[#141311]"
-                  }`}
-                >
-                  <span>{chip.label}</span>
-                  <span
-                    className={`font-mono text-[11px] tabular-nums ${
-                      active ? "text-white/80" : "text-[#7C766E]"
-                    }`}
-                  >
-                    {chip.count}
-                  </span>
-                </button>
-              );
-            })}
+      {/* Tier 1: Status Tabs Bar (Full-Width Archival Strip) */}
+      <div className="no-scrollbar flex items-center gap-1 overflow-x-auto border-b border-[rgba(20,19,17,0.08)] bg-[#FAF8F4]/90 px-3 pt-1.5 sm:px-4">
+        {filterChips.map((chip) => {
+          const active = filter === chip.id;
+          return (
+            <button
+              key={chip.id}
+              type="button"
+              onClick={() => setFilter(chip.id)}
+              className={`relative inline-flex h-9 shrink-0 cursor-pointer items-center gap-1.5 px-3 text-[12.5px] font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0D5C46]/35 ${
+                active
+                  ? "text-[#0D5C46]"
+                  : "text-[#524E48] hover:text-[#141311]"
+              }`}
+            >
+              <span>{chip.label}</span>
+              <span
+                className={`rounded-full px-1.5 py-0.5 font-mono text-[10.5px] leading-none tabular-nums ${
+                  active
+                    ? "bg-[#EBF6F2] font-semibold text-[#0D5C46]"
+                    : "bg-[rgba(20,19,17,0.06)] text-[#7C766E]"
+                }`}
+              >
+                {chip.count}
+              </span>
+              {active && (
+                <span
+                  aria-hidden="true"
+                  className="absolute right-2 bottom-0 left-2 h-[2px] rounded-full bg-[#0D5C46]"
+                />
+              )}
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Tier 2: Spacious Filter Toolbar (Search + Date Range Picker + Category) */}
+      <div className="flex flex-col gap-2.5 border-b border-[rgba(20,19,17,0.08)] bg-white/80 px-3.5 py-3 sm:px-4">
+        <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
+          <div className="min-w-[200px] flex-1">
+            <Input
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search merchant, receipt ID, currency..."
+              leadingIcon={<Search className="h-3.5 w-3.5" strokeWidth={1.75} />}
+            />
           </div>
 
-          <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
-            <div className="w-full sm:w-40">
-              <Select
-                aria-label="Filter by date"
-                value={dateFilter}
-                onChange={(e) => setDateFilter(e.target.value)}
-              >
-                <option value="all">All dates</option>
-                {availableMonths.map((ym) => (
-                  <option key={ym} value={ym}>
-                    {ym}
-                  </option>
-                ))}
-                <option value="missing">Missing date</option>
-                <option value="custom">Date range…</option>
-              </Select>
-            </div>
-
-            <div className="w-full sm:w-40">
-              <Select
-                aria-label="Filter by category"
-                value={categoryFilter}
-                onChange={(e) => setCategoryFilter(e.target.value)}
-              >
-                <option value="all">All categories</option>
-                {EXPENSE_CATEGORIES.map((cat) => (
-                  <option key={cat} value={cat}>
-                    {cat}
-                  </option>
-                ))}
-                <option value="unassigned">Unassigned</option>
-              </Select>
-            </div>
-
-            <div className="w-full sm:w-52">
-              <Input
-                type="text"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="Search merchant, ID, currency..."
-                leadingIcon={<Search className="h-3.5 w-3.5" strokeWidth={1.75} />}
-              />
-            </div>
+          <div className="w-full sm:w-56">
+            <DateRangePicker
+              value={dateFilter}
+              onChange={setDateFilter}
+              availableMonths={availableMonths}
+              align="right"
+            />
           </div>
+
+          <div className="w-full sm:w-44">
+            <Select
+              aria-label="Filter by category"
+              value={categoryFilter}
+              onChange={(e) => setCategoryFilter(e.target.value)}
+            >
+              <option value="all">All categories</option>
+              {EXPENSE_CATEGORIES.map((cat) => (
+                <option key={cat} value={cat}>
+                  {cat}
+                </option>
+              ))}
+              <option value="unassigned">Unassigned</option>
+            </Select>
+          </div>
+
+          {hasActiveFilters && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={resetAllFilters}
+              className="shrink-0 self-start sm:self-auto"
+            >
+              <RotateCcw className="h-3.5 w-3.5" strokeWidth={1.75} />
+              Reset
+            </Button>
+          )}
         </div>
-
-        {/* Custom Date Range Pickers (only visible when Date range… is chosen) */}
-        {dateFilter === "custom" && (
-          <div className="flex flex-wrap items-center gap-2 rounded-lg border border-[rgba(20,19,17,0.08)] bg-white px-3 py-2 text-[12px]">
-            <span className="font-medium text-[#524E48]">Date range:</span>
-            <div className="w-36">
-              <Input
-                type="date"
-                mono
-                aria-label="Start date"
-                value={dateFrom}
-                onChange={(e) => setDateFrom(e.target.value)}
-                className="h-8 text-[12px]"
-              />
-            </div>
-            <span className="text-[#7C766E]">to</span>
-            <div className="w-36">
-              <Input
-                type="date"
-                mono
-                aria-label="End date"
-                value={dateTo}
-                onChange={(e) => setDateTo(e.target.value)}
-                className="h-8 text-[12px]"
-              />
-            </div>
-            {(dateFrom || dateTo) && (
-              <Button
-                type="button"
-                variant="ghost"
-                size="xs"
-                onClick={() => {
-                  setDateFrom("");
-                  setDateTo("");
-                }}
-              >
-                Clear dates
-              </Button>
-            )}
-          </div>
-        )}
 
         {/* Mobile Sort Selector */}
         <div className="flex items-center gap-2 md:hidden">
@@ -712,7 +691,7 @@ export function LedgerTable({
                                       : "Daily"}
                                   </span>
                                   <span>
-                                    {r.fx.rate.toFixed(4)} · {r.fx.rateDate}
+                                    {formatFxRate(r.fx.rate)} · {r.fx.rateDate}
                                   </span>
                                 </div>
                               )

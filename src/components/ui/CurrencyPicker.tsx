@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { Check, ChevronsUpDown, Loader2, Search, X } from "lucide-react";
 import { getCurrencyMeta, WORLD_CURRENCIES } from "@/lib/currencies";
 import { cn } from "./primitives";
@@ -19,6 +20,9 @@ interface CurrencyPickerProps {
   className?: string;
 }
 
+const POPOVER_WIDTH = 290;
+const POPOVER_MAX_HEIGHT = 330;
+
 export function CurrencyPicker({
   value,
   onChange,
@@ -33,9 +37,21 @@ export function CurrencyPicker({
   className,
 }: CurrencyPickerProps) {
   const [open, setOpen] = useState(false);
+  const [mounted, setMounted] = useState(false);
   const [query, setQuery] = useState("");
-  const containerRef = useRef<HTMLDivElement>(null);
+  const [coords, setCoords] = useState<{
+    top: number;
+    left: number;
+    placement: "up" | "down";
+  } | null>(null);
+
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const popoverRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    setMounted(true);
+  }, []);
 
   const selected = getCurrencyMeta(value);
   const excludedSet = useMemo(
@@ -68,28 +84,68 @@ export function CurrencyPicker({
     [filtered, query]
   );
 
+  const updatePosition = useCallback(() => {
+    const btn = triggerRef.current;
+    if (!btn) return;
+    const rect = btn.getBoundingClientRect();
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const width = Math.min(POPOVER_WIDTH, vw - 16);
+
+    const spaceBelow = vh - rect.bottom - 12;
+    const spaceAbove = rect.top - 12;
+
+    let placement: "up" | "down" = direction;
+    if (direction === "down" && spaceBelow < 240 && spaceAbove > spaceBelow) {
+      placement = "up";
+    } else if (direction === "up" && spaceAbove < 240 && spaceBelow > spaceAbove) {
+      placement = "down";
+    }
+
+    let left = align === "right" ? rect.right - width : rect.left;
+    left = Math.max(8, Math.min(left, vw - width - 8));
+
+    const top =
+      placement === "down"
+        ? Math.min(rect.bottom + 6, vh - 120)
+        : Math.max(8, rect.top - Math.min(POPOVER_MAX_HEIGHT, spaceAbove) - 6);
+
+    setCoords({ top, left, placement });
+  }, [align, direction]);
+
+  useLayoutEffect(() => {
+    if (!open) return;
+    updatePosition();
+  }, [open, updatePosition]);
+
   useEffect(() => {
     if (!open) return;
     const t = setTimeout(() => inputRef.current?.focus(), 20);
     const onOutside = (e: MouseEvent) => {
+      const target = e.target as Node;
       if (
-        containerRef.current &&
-        !containerRef.current.contains(e.target as Node)
+        triggerRef.current?.contains(target) ||
+        popoverRef.current?.contains(target)
       ) {
-        setOpen(false);
+        return;
       }
+      setOpen(false);
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") setOpen(false);
     };
     document.addEventListener("mousedown", onOutside);
     window.addEventListener("keydown", onKey);
+    window.addEventListener("resize", updatePosition);
+    window.addEventListener("scroll", updatePosition, true);
     return () => {
       clearTimeout(t);
       document.removeEventListener("mousedown", onOutside);
       window.removeEventListener("keydown", onKey);
+      window.removeEventListener("resize", updatePosition);
+      window.removeEventListener("scroll", updatePosition, true);
     };
-  }, [open]);
+  }, [open, updatePosition]);
 
   const handleSelect = (code: string) => {
     onChange(code);
@@ -97,9 +153,169 @@ export function CurrencyPicker({
     setQuery("");
   };
 
+  const popoverNode =
+    mounted && open && coords
+      ? createPortal(
+          <div
+            ref={popoverRef}
+            style={{
+              position: "fixed",
+              top: `${coords.top}px`,
+              left: `${coords.left}px`,
+              width: `${Math.min(POPOVER_WIDTH, window.innerWidth - 16)}px`,
+            }}
+            className="animate-sheet-in z-[90] overflow-hidden rounded-xl border border-[rgba(20,19,17,0.16)] bg-white shadow-[0_20px_48px_rgba(20,19,17,0.22)]"
+          >
+            <div className="flex items-center gap-2 border-b border-[rgba(20,19,17,0.08)] bg-[#FAF8F4] px-3 py-2">
+              <Search
+                className="h-3.5 w-3.5 shrink-0 text-[#7C766E]"
+                strokeWidth={1.75}
+              />
+              <input
+                ref={inputRef}
+                type="text"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && filtered.length > 0) {
+                    e.preventDefault();
+                    handleSelect(filtered[0].code);
+                  }
+                }}
+                placeholder="Search 150+ currencies (USD, Rupiah...)"
+                className="h-7 w-full bg-transparent text-[13px] text-[#141311] placeholder:text-[#7C766E] focus:outline-none"
+              />
+              {query && (
+                <button
+                  type="button"
+                  onClick={() => setQuery("")}
+                  className="cursor-pointer text-[#7C766E] hover:text-[#141311]"
+                  aria-label="Clear search"
+                >
+                  <X className="h-3.5 w-3.5" strokeWidth={1.75} />
+                </button>
+              )}
+            </div>
+
+            <div
+              role="listbox"
+              className="max-h-[264px] overflow-y-auto p-1.5 text-[12px]"
+            >
+              {filtered.length === 0 ? (
+                <div className="px-3 py-6 text-center text-[#7C766E]">
+                  No currency matching &ldquo;{query}&rdquo;
+                </div>
+              ) : (
+                <>
+                  {popularList.length > 0 && (
+                    <div className="mb-1.5">
+                      <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-[0.04em] text-[#7C766E]">
+                        Popular
+                      </div>
+                      {popularList.map((c) => {
+                        const isSelected = c.code === value?.toUpperCase();
+                        return (
+                          <button
+                            key={c.code}
+                            type="button"
+                            role="option"
+                            aria-selected={isSelected}
+                            onClick={() => handleSelect(c.code)}
+                            className={cn(
+                              "flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left transition-colors",
+                              isSelected
+                                ? "bg-[#EBF6F2] text-[#0D5C46]"
+                                : "text-[#141311] hover:bg-[#FAF8F4]"
+                            )}
+                          >
+                            <span className="flex min-w-0 items-center gap-2">
+                              <span className="text-[15px] leading-none">
+                                {c.flag}
+                              </span>
+                              <span className="font-mono font-semibold">
+                                {c.code}
+                              </span>
+                              <span className="truncate text-[#524E48]">
+                                {c.name}
+                              </span>
+                            </span>
+                            <span className="flex shrink-0 items-center gap-1.5">
+                              <span className="font-mono text-[11px] text-[#7C766E]">
+                                {c.symbol}
+                              </span>
+                              {isSelected && (
+                                <Check
+                                  className="h-3.5 w-3.5 text-[#0D5C46]"
+                                  strokeWidth={2}
+                                />
+                              )}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  <div>
+                    {popularList.length > 0 && (
+                      <div className="border-t border-[rgba(20,19,17,0.06)] px-2 pt-2 pb-1 text-[10px] font-semibold uppercase tracking-[0.04em] text-[#7C766E]">
+                        All world currencies ({otherList.length})
+                      </div>
+                    )}
+                    {otherList.map((c) => {
+                      const isSelected = c.code === value?.toUpperCase();
+                      return (
+                        <button
+                          key={c.code}
+                          type="button"
+                          role="option"
+                          aria-selected={isSelected}
+                          onClick={() => handleSelect(c.code)}
+                          className={cn(
+                            "flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left transition-colors",
+                            isSelected
+                              ? "bg-[#EBF6F2] text-[#0D5C46]"
+                              : "text-[#141311] hover:bg-[#FAF8F4]"
+                          )}
+                        >
+                          <span className="flex min-w-0 items-center gap-2">
+                            <span className="text-[15px] leading-none">
+                              {c.flag}
+                            </span>
+                            <span className="font-mono font-semibold">
+                              {c.code}
+                            </span>
+                            <span className="truncate text-[#524E48]">
+                              {c.name}
+                            </span>
+                          </span>
+                          <span className="flex shrink-0 items-center gap-1.5">
+                            <span className="font-mono text-[11px] text-[#7C766E]">
+                              {c.symbol}
+                            </span>
+                            {isSelected && (
+                              <Check
+                                className="h-3.5 w-3.5 text-[#0D5C46]"
+                                strokeWidth={2}
+                              />
+                            )}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </>
+              )}
+            </div>
+          </div>,
+          document.body
+        )
+      : null;
+
   return (
-    <div ref={containerRef} className={cn("relative", className)}>
+    <div className={cn("relative", className)}>
       <button
+        ref={triggerRef}
         type="button"
         aria-label={ariaLabel}
         aria-expanded={open}
@@ -152,150 +368,7 @@ export function CurrencyPicker({
         />
       </button>
 
-      {/* Animated Searchable Combobox Popover */}
-      <div
-        className={cn(
-          "absolute z-50 w-[280px] overflow-hidden rounded-xl border border-[rgba(20,19,17,0.14)] bg-white shadow-[0_14px_36px_rgba(20,19,17,0.18)] transition-[opacity,transform,visibility] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]",
-          align === "right" ? "right-0" : "left-0",
-          direction === "up"
-            ? "bottom-full mb-1.5 origin-bottom"
-            : "top-full mt-1.5 origin-top",
-          open
-            ? "pointer-events-auto visible translate-y-0 scale-100 opacity-100"
-            : direction === "up"
-              ? "pointer-events-none invisible translate-y-1 scale-[0.98] opacity-0"
-              : "pointer-events-none invisible -translate-y-1 scale-[0.98] opacity-0"
-        )}
-      >
-        <div className="flex items-center gap-2 border-b border-[rgba(20,19,17,0.08)] bg-[#FAF8F4] px-3 py-2">
-          <Search className="h-3.5 w-3.5 shrink-0 text-[#7C766E]" strokeWidth={1.75} />
-          <input
-            ref={inputRef}
-            type="text"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && filtered.length > 0) {
-                e.preventDefault();
-                handleSelect(filtered[0].code);
-              }
-            }}
-            placeholder="Search 150+ currencies (USD, Rupiah...)"
-            className="h-7 w-full bg-transparent text-[13px] text-[#141311] placeholder:text-[#7C766E] focus:outline-none"
-          />
-          {query && (
-            <button
-              type="button"
-              onClick={() => setQuery("")}
-              className="cursor-pointer text-[#7C766E] hover:text-[#141311]"
-              aria-label="Clear search"
-            >
-              <X className="h-3.5 w-3.5" strokeWidth={1.75} />
-            </button>
-          )}
-        </div>
-
-        <div
-          role="listbox"
-          className="max-h-[260px] overflow-y-auto p-1.5 text-[12px]"
-        >
-          {filtered.length === 0 ? (
-            <div className="px-3 py-6 text-center text-[#7C766E]">
-              No currency matching &ldquo;{query}&rdquo;
-            </div>
-          ) : (
-            <>
-              {popularList.length > 0 && (
-                <div className="mb-1.5">
-                  <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-[0.04em] text-[#7C766E]">
-                    Popular
-                  </div>
-                  {popularList.map((c) => {
-                    const isSelected = c.code === value?.toUpperCase();
-                    return (
-                      <button
-                        key={c.code}
-                        type="button"
-                        role="option"
-                        aria-selected={isSelected}
-                        onClick={() => handleSelect(c.code)}
-                        className={cn(
-                          "flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left transition-colors",
-                          isSelected
-                            ? "bg-[#EBF6F2] text-[#0D5C46]"
-                            : "text-[#141311] hover:bg-[#FAF8F4]"
-                        )}
-                      >
-                        <span className="flex min-w-0 items-center gap-2">
-                          <span className="text-[15px] leading-none">
-                            {c.flag}
-                          </span>
-                          <span className="font-mono font-semibold">
-                            {c.code}
-                          </span>
-                          <span className="truncate text-[#524E48]">
-                            {c.name}
-                          </span>
-                        </span>
-                        <span className="flex shrink-0 items-center gap-1.5">
-                          <span className="font-mono text-[11px] text-[#7C766E]">
-                            {c.symbol}
-                          </span>
-                          {isSelected && (
-                            <Check className="h-3.5 w-3.5 text-[#0D5C46]" strokeWidth={2} />
-                          )}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-
-              <div>
-                {popularList.length > 0 && (
-                  <div className="border-t border-[rgba(20,19,17,0.06)] px-2 pt-2 pb-1 text-[10px] font-semibold uppercase tracking-[0.04em] text-[#7C766E]">
-                    All world currencies ({otherList.length})
-                  </div>
-                )}
-                {otherList.map((c) => {
-                  const isSelected = c.code === value?.toUpperCase();
-                  return (
-                    <button
-                      key={c.code}
-                      type="button"
-                      role="option"
-                      aria-selected={isSelected}
-                      onClick={() => handleSelect(c.code)}
-                      className={cn(
-                        "flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left transition-colors",
-                        isSelected
-                          ? "bg-[#EBF6F2] text-[#0D5C46]"
-                          : "text-[#141311] hover:bg-[#FAF8F4]"
-                      )}
-                    >
-                      <span className="flex min-w-0 items-center gap-2">
-                        <span className="text-[15px] leading-none">
-                          {c.flag}
-                        </span>
-                        <span className="font-mono font-semibold">{c.code}</span>
-                        <span className="truncate text-[#524E48]">{c.name}</span>
-                      </span>
-                      <span className="flex shrink-0 items-center gap-1.5">
-                        <span className="font-mono text-[11px] text-[#7C766E]">
-                          {c.symbol}
-                        </span>
-                        {isSelected && (
-                          <Check className="h-3.5 w-3.5 text-[#0D5C46]" strokeWidth={2} />
-                        )}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            </>
-          )}
-        </div>
-      </div>
+      {popoverNode}
     </div>
   );
 }

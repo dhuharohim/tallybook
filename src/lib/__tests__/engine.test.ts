@@ -2,7 +2,13 @@ import { describe, expect, it, vi, beforeEach } from "vitest";
 import { auditAllReceipts, checkLineItemMismatch } from "../audit";
 import { computeReportSummary, filterReceipts } from "../analytics";
 import { generateCsvReport } from "../export";
-import { clearFxCache, convertReceiptAmount, roundCurrency } from "../fx";
+import {
+  clearFxCache,
+  convertReceiptAmount,
+  formatFxRate,
+  resolveForwardFxRate,
+  roundCurrency,
+} from "../fx";
 import { parseLocaleNumber } from "../openrouter";
 import { sanitizeChatMessages, sanitizeReceiptInput } from "../sanitize";
 import { computeSplitSettlement } from "../split";
@@ -367,6 +373,19 @@ describe("Cost splitting, analytics, and CSV export reconciliation", () => {
     expect(filterReceipts([rMar, rApr], { month: "March 2025" }).map((r) => r.id)).toEqual(["R-01"]);
     expect(filterReceipts([rMar, rApr], { month: "2025-3" }).map((r) => r.id)).toEqual(["R-01"]);
     expect(filterReceipts([rMar, rApr], { month: "not-a-month" })).toEqual([]);
+  });
+
+  it("computes exact nominal conversions from reverse FX rate input without premature rounding", () => {
+    const forward = resolveForwardFxRate(16500, true);
+    expect(forward).not.toBeNull();
+    expect(roundCurrency(165_000 * forward!, "USD")).toBe(10);
+    expect(roundCurrency(188_700 * forward!, "USD")).toBe(11.44);
+    expect(roundCurrency(3_300_000 * forward!, "USD")).toBe(200);
+    expect(formatFxRate(forward!)).toBe("0.000061");
+
+    const direct = resolveForwardFxRate(17500, false);
+    expect(direct).toBe(17500);
+    expect(roundCurrency(288.9 * direct!, "IDR")).toBe(5_055_750);
   });
 });
 

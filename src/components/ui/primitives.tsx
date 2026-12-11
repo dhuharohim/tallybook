@@ -196,7 +196,7 @@ function CardPatternBackdrop({
  */
 export interface ButtonProps
   extends React.ButtonHTMLAttributes<HTMLButtonElement> {
-  variant?: "primary" | "brand" | "secondary" | "ghost" | "danger";
+  variant?: "primary" | "brand" | "secondary" | "ghost" | "danger" | "dangerSolid";
   size?: "xs" | "sm" | "md" | "icon";
 }
 
@@ -213,6 +213,8 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
         "border border-transparent bg-transparent text-[#524E48] hover:bg-[rgba(20,19,17,0.05)] hover:text-[#141311]",
       danger:
         "border border-[#C82829]/20 bg-[#FEF2F2] text-[#B91C1C] hover:border-[#C82829]/35 hover:bg-[#FEE2E2]",
+      dangerSolid:
+        "border border-[#991B1B] bg-[#B91C1C] text-white shadow-[0_1px_0_rgba(255,255,255,0.16)_inset,0_1px_3px_rgba(185,28,28,0.28)] hover:bg-[#991B1B]",
     }[variant];
 
     const sizeClasses = {
@@ -829,17 +831,12 @@ export function ConfirmModal({
         </Button>
         <Button
           type="button"
-          variant={destructive ? "danger" : "brand"}
+          variant={destructive ? "dangerSolid" : "brand"}
           size="sm"
           onClick={() => {
             onConfirm();
             onCancel();
           }}
-          className={
-            destructive
-              ? "border-[#C82829] bg-[#C82829] text-white hover:border-[#A61B1B] hover:bg-[#A61B1B]"
-              : ""
-          }
         >
           {confirmLabel}
         </Button>

@@ -21,7 +21,7 @@ import {
   Select,
 } from "@/components/ui/primitives";
 import { computeExpectedLineTotal } from "@/lib/audit";
-import { formatMoney } from "@/lib/fx";
+import { formatFxRate, formatMoney } from "@/lib/fx";
 import { formatFlagLabel } from "@/lib/labels";
 import {
   EXPENSE_CATEGORIES,
@@ -414,7 +414,7 @@ export function ReceiptInspector({
                         </div>
                         <div className="font-semibold text-[#141311]">
                           1 {validFx.from} ={" "}
-                          {(validFx.dailyRate ?? validFx.rate).toFixed(4)}
+                          {formatFxRate(validFx.dailyRate ?? validFx.rate)}
                         </div>
                       </div>
                       <div>
@@ -423,7 +423,7 @@ export function ReceiptInspector({
                         </div>
                         <div className="font-semibold text-[#0D5C46]">
                           {validFx.agreedRate
-                            ? `1 ${validFx.from} = ${validFx.agreedRate.toFixed(4)}`
+                            ? `1 ${validFx.from} = ${formatFxRate(validFx.agreedRate)}`
                             : "Using daily"}
                         </div>
                       </div>

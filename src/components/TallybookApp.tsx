@@ -1776,19 +1776,20 @@ export function TallybookApp() {
                   />
 
                   <div className="flex items-center gap-2">
-                    <Button
-                      type="button"
-                      variant="secondary"
-                      size="sm"
-                      onClick={() => setActivePage("settings")}
-                      className="hidden sm:inline-flex"
-                    >
-                      <SlidersHorizontal
-                        className="h-3.5 w-3.5 text-[#524E48]"
-                        strokeWidth={1.65}
-                      />
-                      FX &amp; Policy
-                    </Button>
+                    <span className="hidden sm:inline-flex">
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => setActivePage("settings")}
+                      >
+                        <SlidersHorizontal
+                          className="h-3.5 w-3.5 text-[#524E48]"
+                          strokeWidth={1.65}
+                        />
+                        FX &amp; Policy
+                      </Button>
+                    </span>
 
                     <ExportDropdown
                       disabled={auditedReceipts.length === 0}
@@ -1813,7 +1814,13 @@ export function TallybookApp() {
                   />
                 )}
 
-                {activeTab === "charts" && <SpendingCharts summary={summary} />}
+                {activeTab === "charts" && (
+                  <SpendingCharts
+                    summary={summary}
+                    receipts={auditedReceipts}
+                    onSelectReceipt={openReceipt}
+                  />
+                )}
               </div>
             </>
           )}

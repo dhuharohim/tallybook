@@ -527,18 +527,21 @@ export function SpendingQaPanel({
   return (
     <div className="flex h-full flex-col bg-white">
       {/* Drawer Header */}
-      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[rgba(20,19,17,0.08)] bg-[#FAF8F4] px-4 py-3.5">
+      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[rgba(20,19,17,0.08)] bg-[#FAF8F4] px-3.5 py-3 sm:px-4 sm:py-3.5">
         <div className="flex min-w-0 items-center gap-2.5">
-          <TallyMark className="h-7 w-7" />
+          <TallyMark className="h-7 w-7 shrink-0" />
           <div className="min-w-0">
-            <div className="flex items-center gap-2">
-              <h2 className="text-[14px] font-semibold tracking-[-0.01em] text-[#141311]">
-                Tally AI Analyst
+            <div className="flex items-center gap-1.5 sm:gap-2">
+              <h2 className="truncate text-[14px] font-semibold tracking-[-0.01em] text-[#141311]">
+                Tally AI<span className="hidden sm:inline"> Analyst</span>
               </h2>
-              <Badge variant="brand">Tool-verified</Badge>
+              <Badge variant="brand" className="shrink-0">
+                <span className="sm:hidden">Verified</span>
+                <span className="hidden sm:inline">Tool-verified</span>
+              </Badge>
             </div>
             <p className="mt-0.5 truncate text-[11px] text-[#524E48]">
-              Deterministic ledger lookups linked to your receipts
+              Deterministic ledger lookups linked to receipts
             </p>
           </div>
         </div>
@@ -551,26 +554,29 @@ export function SpendingQaPanel({
               size="xs"
               disabled={isStreaming}
               onClick={() => setConfirmClearOpen(true)}
+              aria-label="Clear chat history"
             >
               <Trash2 className="h-3.5 w-3.5" strokeWidth={1.6} />
-              Clear
+              <span className="hidden sm:inline">Clear</span>
             </Button>
           )}
           {onToggleExpand && (
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              onClick={onToggleExpand}
-              aria-label={isExpanded ? "Restore chat size" : "Expand chat"}
-              className="hidden h-8 w-8 lg:inline-flex"
-            >
-              {isExpanded ? (
-                <Minimize2 className="h-3.5 w-3.5" strokeWidth={1.7} />
-              ) : (
-                <Maximize2 className="h-3.5 w-3.5" strokeWidth={1.7} />
-              )}
-            </Button>
+            <span className="hidden lg:inline-flex">
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                onClick={onToggleExpand}
+                aria-label={isExpanded ? "Restore chat size" : "Expand chat"}
+                className="h-8 w-8"
+              >
+                {isExpanded ? (
+                  <Minimize2 className="h-3.5 w-3.5" strokeWidth={1.7} />
+                ) : (
+                  <Maximize2 className="h-3.5 w-3.5" strokeWidth={1.7} />
+                )}
+              </Button>
+            </span>
           )}
           {onClose && (
             <Button
@@ -825,7 +831,7 @@ export function SpendingQaPanel({
         >
           <textarea
             ref={textareaRef}
-            rows={1}
+            rows={2}
             value={input}
             onChange={(e) => handleInputChange(e.target.value)}
             onKeyDown={(e) => {
@@ -838,18 +844,18 @@ export function SpendingQaPanel({
             placeholder={
               receipts.length === 0
                 ? "Upload receipts first to ask questions"
-                : "Ask about spending, flags, or type @ for a receipt"
+                : "Ask about spending, flags, or @receipt..."
             }
-            className="min-h-[44px] w-full resize-none bg-transparent px-3.5 pt-3 pb-2 text-[16px] leading-6 text-[#171614] placeholder:text-[#78716C] focus:outline-none disabled:cursor-not-allowed sm:text-[13px] sm:leading-5"
+            className="block min-h-[52px] w-full resize-none bg-transparent px-3.5 pt-3 pb-1.5 text-[15px] leading-5 text-[#171614] placeholder:text-[#78716C] focus:outline-none disabled:cursor-not-allowed sm:min-h-[46px] sm:text-[13px] sm:leading-5"
           />
 
-          <div className="flex items-center justify-between gap-2 px-2.5 pb-2.5">
+          <div className="flex items-center justify-between gap-2 px-2.5 pb-2.5 pt-1">
             <div className="flex items-center gap-2">
               <button
                 type="button"
                 disabled={receipts.length === 0}
                 onClick={() => setMentionOpen((v) => !v)}
-                className={`inline-flex h-8 items-center gap-1 rounded-lg px-2 text-[12px] font-medium transition-colors duration-150 disabled:opacity-45 ${
+                className={`inline-flex h-8 cursor-pointer items-center gap-1 rounded-lg px-2 text-[12px] font-medium transition-colors duration-150 disabled:opacity-45 ${
                   mentionOpen
                     ? "bg-[#171614] text-white"
                     : "text-[#57534E] hover:bg-[#EFECE6] hover:text-[#171614]"
@@ -859,8 +865,8 @@ export function SpendingQaPanel({
                 Receipt
               </button>
 
-              <span className="font-mono text-[11px] tabular-nums text-[#78716C]">
-                {receipts.filter((r) => !r.excluded).length} · {targetCurrency}
+              <span className="rounded-md bg-[rgba(20,19,17,0.05)] px-2 py-0.5 font-mono text-[11px] tabular-nums text-[#524E48]">
+                {receipts.filter((r) => !r.excluded).length} rec · {targetCurrency}
               </span>
             </div>
 

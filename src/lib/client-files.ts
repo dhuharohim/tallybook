@@ -156,18 +156,62 @@ export interface PreparedReceiptFile {
   textHint?: string;
 }
 
+function detectFileKindFromBytes(
+  buffer: ArrayBuffer
+): "pdf" | "image" | "unknown" {
+  const b = new Uint8Array(buffer.slice(0, 12));
+  if (b.length < 4) return "unknown";
+  // PDF: %PDF-
+  if (b[0] === 0x25 && b[1] === 0x50 && b[2] === 0x44 && b[3] === 0x46) {
+    return "pdf";
+  }
+  // JPEG: FF D8 FF
+  if (b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return "image";
+  // PNG: 89 50 4E 47 0D 0A 1A 0A
+  if (b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47) {
+    return "image";
+  }
+  // GIF: GIF8
+  if (b[0] === 0x47 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x38) {
+    return "image";
+  }
+  // WebP: RIFF....WEBP
+  if (
+    b.length >= 12 &&
+    b[0] === 0x52 &&
+    b[1] === 0x49 &&
+    b[2] === 0x46 &&
+    b[3] === 0x46 &&
+    b[8] === 0x57 &&
+    b[9] === 0x45 &&
+    b[10] === 0x42 &&
+    b[11] === 0x50
+  ) {
+    return "image";
+  }
+  return "unknown";
+}
+
 export async function prepareReceiptFile(
   file: File
 ): Promise<PreparedReceiptFile> {
+  if (file.size === 0) {
+    throw new Error("File is empty");
+  }
   if (file.size > 15 * 1024 * 1024) {
     throw new Error("File exceeds 15MB limit");
   }
 
   const buffer = await file.arrayBuffer();
+  const detectedKind = detectFileKindFromBytes(buffer);
+  if (detectedKind === "unknown") {
+    throw new Error(
+      "Unsupported file signature (only valid JPG, PNG, WebP, GIF, or PDF receipts are accepted)"
+    );
+  }
+
   const fileHash = await sha256Buffer(buffer);
-  const isPdf =
-    file.type === "application/pdf" ||
-    file.name.toLowerCase().endsWith(".pdf");
+  const isPdf = detectedKind === "pdf";
 
   if (isPdf) {
     const { imageDataUrl, extractedText } = await renderPdfToPngAndText(buffer);

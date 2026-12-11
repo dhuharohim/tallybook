@@ -18,6 +18,13 @@ import {
   Input,
   TallyCard,
 } from "@/components/ui/primitives";
+import {
+  formatFxRate,
+  formatMoney,
+  invertFxRate,
+  resolveForwardFxRate,
+  roundCurrency,
+} from "@/lib/fx";
 import { type ReceiptRecord, type SpendingPolicy } from "@/lib/types";
 
 export interface ActiveFxPair {
@@ -60,6 +67,13 @@ function parseNonNegative(raw: string): number | null {
   return Number.isFinite(n) && n >= 0 ? n : null;
 }
 
+function getPreviewSampleAmount(forwardRate: number): number {
+  if (forwardRate < 0.001) return 100_000;
+  if (forwardRate < 0.05) return 10_000;
+  if (forwardRate < 0.5) return 1_000;
+  return 100;
+}
+
 export function SettingsPage({
   targetCurrency,
   isRefreshingFx,
@@ -73,9 +87,11 @@ export function SettingsPage({
 }: SettingsPageProps) {
   const [editingPair, setEditingPair] = useState<string | null>(null);
   const [pairDraft, setPairDraft] = useState("");
+  const [pairReversed, setPairReversed] = useState(false);
 
   const [newPairFrom, setNewPairFrom] = useState("EUR");
   const [newPairRate, setNewPairRate] = useState("");
+  const [newPairReversed, setNewPairReversed] = useState(false);
 
   const [newKeyword, setNewKeyword] = useState("");
 
@@ -106,11 +122,18 @@ export function SettingsPage({
     e.preventDefault();
     const from = newPairFrom.trim().toUpperCase();
     const to = targetCurrency.toUpperCase();
-    const rate = Number(newPairRate);
-    if (!from || from === to || !Number.isFinite(rate) || rate <= 0) return;
-    onSetAgreedRate(`${from}->${to}`, rate);
+    const entered = Number(newPairRate);
+    const forwardRate = resolveForwardFxRate(entered, newPairReversed);
+    if (!from || from === to || forwardRate === null) return;
+    onSetAgreedRate(`${from}->${to}`, forwardRate);
     setNewPairRate("");
   };
+
+  const newPairEnteredNum = Number(newPairRate);
+  const newPairPreviewForward = resolveForwardFxRate(
+    newPairEnteredNum,
+    newPairReversed
+  );
 
   // Merge active ledger pairs + any pre-configured agreed rates targeting current currency
   const mergedPairs = (() => {
@@ -199,6 +222,17 @@ export function SettingsPage({
               {mergedPairs.map((p) => {
                 const isEditing = editingPair === p.pairKey;
                 const hasAgreed = p.agreedRate !== null;
+                const dailyInverse = invertFxRate(p.dailyRate);
+                const agreedInverse =
+                  p.agreedRate !== null ? invertFxRate(p.agreedRate) : null;
+                const draftForward = isEditing
+                  ? resolveForwardFxRate(Number(pairDraft), pairReversed)
+                  : null;
+                const draftSample =
+                  draftForward !== null
+                    ? getPreviewSampleAmount(draftForward)
+                    : 100;
+
                 return (
                   <div
                     key={p.pairKey}
@@ -219,93 +253,172 @@ export function SettingsPage({
                     </div>
 
                     <div className="mt-2.5 space-y-1.5 font-mono text-[12px] tabular-nums">
-                      <div className="flex items-center justify-between text-[#524E48]">
+                      <div className="flex items-start justify-between gap-2 text-[#524E48]">
                         <span className="text-[11px] text-[#7C766E]">
                           Daily ({p.rateDate})
                         </span>
-                        <span className="font-medium text-[#141311]">
-                          {p.dailyRate > 0 ? p.dailyRate.toFixed(4) : "—"}
-                        </span>
+                        <div className="text-right">
+                          <div className="font-medium text-[#141311]">
+                            {p.dailyRate > 0 ? (
+                              <>
+                                1 {p.from} = {formatFxRate(p.dailyRate)} {p.to}
+                              </>
+                            ) : (
+                              "—"
+                            )}
+                          </div>
+                          {dailyInverse !== null && (
+                            <div className="text-[10px] text-[#7C766E]">
+                              1 {p.to} = {formatFxRate(dailyInverse)} {p.from}
+                            </div>
+                          )}
+                        </div>
                       </div>
 
                       {isEditing ? (
                         <form
                           onSubmit={(e) => {
                             e.preventDefault();
-                            const n = Number(pairDraft);
-                            if (Number.isFinite(n) && n > 0) {
-                              onSetAgreedRate(p.pairKey, n);
-                            } else if (!pairDraft.trim()) {
+                            if (!pairDraft.trim()) {
                               onSetAgreedRate(p.pairKey, null);
+                            } else {
+                              const resolved = resolveForwardFxRate(
+                                Number(pairDraft),
+                                pairReversed
+                              );
+                              if (resolved !== null) {
+                                onSetAgreedRate(p.pairKey, resolved);
+                              }
                             }
                             setEditingPair(null);
                           }}
-                          className="mt-2 flex items-center gap-1.5"
+                          className="mt-2 space-y-2 rounded-lg border border-[rgba(20,19,17,0.08)] bg-[#FAF8F4] p-2.5"
                         >
-                          <Input
-                            type="number"
-                            step="any"
-                            min="0"
-                            mono
-                            autoFocus
-                            value={pairDraft}
-                            onChange={(e) => setPairDraft(e.target.value)}
-                            placeholder={
-                              p.dailyRate > 0 ? p.dailyRate.toFixed(4) : "Rate"
-                            }
-                            className="h-8 px-2 text-[12px]"
-                          />
-                          <Button
-                            type="submit"
-                            variant="brand"
-                            size="icon"
-                            className="h-8 w-8 shrink-0"
-                            aria-label="Save agreed rate"
-                          >
-                            <Check className="h-3.5 w-3.5" strokeWidth={2} />
-                          </Button>
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="icon"
-                            onClick={() => setEditingPair(null)}
-                            className="h-8 w-8 shrink-0"
-                            aria-label="Cancel edit"
-                          >
-                            <X className="h-3.5 w-3.5" strokeWidth={1.75} />
-                          </Button>
-                        </form>
-                      ) : (
-                        <div className="flex items-center justify-between pt-0.5">
-                          <span className="text-[11px] text-[#7C766E]">
-                            Agreed rate
-                          </span>
-                          <div className="flex items-center gap-1.5">
-                            <span
-                              className={
-                                hasAgreed
-                                  ? "font-semibold text-[#B67B2A]"
-                                  : "text-[#7C766E]"
-                              }
-                            >
-                              {hasAgreed
-                                ? p.agreedRate!.toFixed(4)
-                                : "Using daily"}
+                          <div className="flex items-center justify-between gap-1.5">
+                            <span className="font-mono text-[11px] font-medium text-[#141311]">
+                              {pairReversed
+                                ? `1 ${p.to} = ? ${p.from}`
+                                : `1 ${p.from} = ? ${p.to}`}
                             </span>
                             <button
                               type="button"
                               onClick={() => {
+                                const currentNum = Number(pairDraft);
+                                const nextReversed = !pairReversed;
+                                setPairReversed(nextReversed);
+                                if (Number.isFinite(currentNum) && currentNum > 0) {
+                                  const flipped = 1 / currentNum;
+                                  setPairDraft(
+                                    flipped >= 1
+                                      ? Number(flipped.toFixed(4)).toString()
+                                      : Number(flipped.toFixed(6)).toString()
+                                  );
+                                }
+                              }}
+                              title="Flip input direction"
+                              className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-md border border-[rgba(20,19,17,0.12)] bg-white px-2 font-sans text-[10.5px] font-medium text-[#0D5C46] transition-colors hover:border-[#0D5C46]/35 hover:bg-[#EBF6F2]"
+                            >
+                              <ArrowLeftRight className="h-2.5 w-2.5" strokeWidth={2} />
+                              Reverse
+                            </button>
+                          </div>
+
+                          <div className="flex items-center gap-1.5">
+                            <Input
+                              type="number"
+                              step="any"
+                              min="0"
+                              mono
+                              autoFocus
+                              value={pairDraft}
+                              onChange={(e) => setPairDraft(e.target.value)}
+                              placeholder={
+                                pairReversed
+                                  ? `Rate in ${p.from}`
+                                  : `Rate in ${p.to}`
+                              }
+                              className="h-8 px-2 text-[12px]"
+                            />
+                            <Button
+                              type="submit"
+                              variant="brand"
+                              size="icon"
+                              className="h-8 w-8 shrink-0"
+                              aria-label="Save agreed rate"
+                            >
+                              <Check className="h-3.5 w-3.5" strokeWidth={2} />
+                            </Button>
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="icon"
+                              onClick={() => setEditingPair(null)}
+                              className="h-8 w-8 shrink-0"
+                              aria-label="Cancel edit"
+                            >
+                              <X className="h-3.5 w-3.5" strokeWidth={1.75} />
+                            </Button>
+                          </div>
+
+                          {draftForward !== null && (
+                            <div className="rounded-md bg-white px-2 py-1 font-mono text-[10.5px] text-[#524E48]">
+                              {formatMoney(draftSample, p.from)} →{" "}
+                              <strong className="text-[#0D5C46]">
+                                {formatMoney(
+                                  roundCurrency(draftSample * draftForward, p.to),
+                                  p.to
+                                )}
+                              </strong>
+                            </div>
+                          )}
+                        </form>
+                      ) : (
+                        <div className="flex items-start justify-between gap-2 pt-0.5">
+                          <span className="text-[11px] text-[#7C766E]">
+                            Agreed rate
+                          </span>
+                          <div className="flex items-start gap-1.5">
+                            <div className="text-right">
+                              <div
+                                className={
+                                  hasAgreed
+                                    ? "font-semibold text-[#B67B2A]"
+                                    : "text-[#7C766E]"
+                                }
+                              >
+                                {hasAgreed
+                                  ? `1 ${p.from} = ${formatFxRate(p.agreedRate!)} ${p.to}`
+                                  : "Using daily"}
+                              </div>
+                              {hasAgreed && agreedInverse !== null && (
+                                <div className="text-[10px] text-[#7C766E]">
+                                  1 {p.to} = {formatFxRate(agreedInverse)} {p.from}
+                                </div>
+                              )}
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const baseRate =
+                                  p.agreedRate ?? (p.dailyRate > 0 ? p.dailyRate : 0);
+                                const preferReverse = baseRate > 0 && baseRate < 0.05;
                                 setEditingPair(p.pairKey);
-                                setPairDraft(
-                                  p.agreedRate
-                                    ? String(p.agreedRate)
-                                    : p.dailyRate > 0
-                                      ? p.dailyRate.toFixed(4)
-                                      : ""
-                                );
+                                setPairReversed(preferReverse);
+                                if (baseRate > 0) {
+                                  const initial = preferReverse
+                                    ? 1 / baseRate
+                                    : baseRate;
+                                  setPairDraft(
+                                    initial >= 1
+                                      ? Number(initial.toFixed(4)).toString()
+                                      : Number(initial.toFixed(6)).toString()
+                                  );
+                                } else {
+                                  setPairDraft("");
+                                }
                               }}
                               title="Edit agreed rate"
-                              className="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-md text-[#0D5C46] hover:bg-[#EBF6F2]"
+                              className="inline-flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-[#0D5C46] hover:bg-[#EBF6F2]"
                             >
                               <Pencil className="h-3 w-3" strokeWidth={1.75} />
                             </button>
@@ -314,7 +427,7 @@ export function SettingsPage({
                                 type="button"
                                 onClick={() => onSetAgreedRate(p.pairKey, null)}
                                 title="Reset to daily rate"
-                                className="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-md text-[#7C766E] hover:bg-[#FEF2F2] hover:text-[#C82829]"
+                                className="inline-flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-[#7C766E] hover:bg-[#FEF2F2] hover:text-[#C82829]"
                               >
                                 <X className="h-3 w-3" strokeWidth={1.75} />
                               </button>
@@ -329,40 +442,104 @@ export function SettingsPage({
             </div>
           )}
 
-          {/* Add Preset Agreed Rate Form */}
+          {/* Add Preset Agreed Rate Form (Direct or Reverse Direction) */}
           <form
             onSubmit={handleAddCustomPair}
-            className="mt-4 flex flex-wrap items-end gap-2.5 rounded-xl border border-[rgba(20,19,17,0.08)] bg-[#FAF8F4] p-3.5"
+            className="mt-4 space-y-2.5 rounded-xl border border-[rgba(20,19,17,0.08)] bg-[#FAF8F4] p-3.5"
           >
-            <div className="w-44">
-              <label className="mb-1 block text-[11px] font-medium text-[#524E48]">
-                Source currency
-              </label>
-              <CurrencyPicker
-                value={newPairFrom}
-                onChange={setNewPairFrom}
-                excludeCodes={[targetCurrency]}
-                ariaLabel="Source currency"
-              />
+            <div className="flex flex-wrap items-end gap-2.5">
+              <div className="w-full sm:w-44">
+                <label className="mb-1 block text-[11px] font-medium text-[#524E48]">
+                  Source currency
+                </label>
+                <CurrencyPicker
+                  value={newPairFrom}
+                  onChange={setNewPairFrom}
+                  excludeCodes={[targetCurrency]}
+                  ariaLabel="Source currency"
+                />
+              </div>
+
+              <div className="min-w-[200px] flex-1">
+                <div className="mb-1 flex items-center justify-between gap-2">
+                  <label className="text-[11px] font-medium text-[#524E48]">
+                    {newPairReversed
+                      ? `Reverse rate (1 ${targetCurrency} = ? ${newPairFrom})`
+                      : `Agreed rate (1 ${newPairFrom} = ? ${targetCurrency})`}
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const nextRev = !newPairReversed;
+                      setNewPairReversed(nextRev);
+                      const cur = Number(newPairRate);
+                      if (Number.isFinite(cur) && cur > 0) {
+                        const flipped = 1 / cur;
+                        setNewPairRate(
+                          flipped >= 1
+                            ? Number(flipped.toFixed(4)).toString()
+                            : Number(flipped.toFixed(6)).toString()
+                        );
+                      }
+                    }}
+                    className="inline-flex h-5 cursor-pointer items-center gap-1 rounded-md border border-[rgba(20,19,17,0.12)] bg-white px-2 text-[10.5px] font-medium text-[#0D5C46] transition-colors hover:border-[#0D5C46]/35 hover:bg-[#EBF6F2]"
+                  >
+                    <ArrowLeftRight className="h-2.5 w-2.5" strokeWidth={2} />
+                    {newPairReversed
+                      ? `Switch to ${newPairFrom}→${targetCurrency}`
+                      : `Reverse (${targetCurrency}→${newPairFrom})`}
+                  </button>
+                </div>
+                <Input
+                  type="number"
+                  step="any"
+                  min="0"
+                  mono
+                  value={newPairRate}
+                  onChange={(e) => setNewPairRate(e.target.value)}
+                  placeholder={
+                    newPairReversed
+                      ? `e.g. 16500 (${newPairFrom} per 1 ${targetCurrency})`
+                      : `Enter rate in ${targetCurrency}`
+                  }
+                />
+              </div>
+
+              <Button type="submit" variant="brand" size="md">
+                <Plus className="h-3.5 w-3.5" strokeWidth={1.75} />
+                Set agreed rate
+              </Button>
             </div>
-            <div className="min-w-[180px] flex-1">
-              <label className="mb-1 block text-[11px] font-medium text-[#524E48]">
-                Agreed contract rate (1 {newPairFrom} = ? {targetCurrency})
-              </label>
-              <Input
-                type="number"
-                step="any"
-                min="0"
-                mono
-                value={newPairRate}
-                onChange={(e) => setNewPairRate(e.target.value)}
-                placeholder={`Enter rate in ${targetCurrency}`}
-              />
-            </div>
-            <Button type="submit" variant="brand" size="md">
-              <Plus className="h-3.5 w-3.5" strokeWidth={1.75} />
-              Set agreed rate
-            </Button>
+
+            {newPairPreviewForward !== null && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[rgba(20,19,17,0.07)] bg-white px-3 py-1.5 font-mono text-[11px] tabular-nums text-[#524E48]">
+                <span>
+                  Exact preview:{" "}
+                  <strong className="text-[#141311]">
+                    {formatMoney(
+                      getPreviewSampleAmount(newPairPreviewForward),
+                      newPairFrom
+                    )}
+                  </strong>{" "}
+                  →{" "}
+                  <strong className="text-[#0D5C46]">
+                    {formatMoney(
+                      roundCurrency(
+                        getPreviewSampleAmount(newPairPreviewForward) *
+                          newPairPreviewForward,
+                        targetCurrency
+                      ),
+                      targetCurrency
+                    )}
+                  </strong>
+                </span>
+                <span className="text-[#7C766E]">
+                  1 {newPairFrom} = {formatFxRate(newPairPreviewForward)}{" "}
+                  {targetCurrency} · 1 {targetCurrency} ={" "}
+                  {formatFxRate(1 / newPairPreviewForward)} {newPairFrom}
+                </span>
+              </div>
+            )}
           </form>
         </div>
       </TallyCard>
