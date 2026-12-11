@@ -87,63 +87,114 @@ function summarizeToolOutput(toolName: string, output: unknown): string {
   return "Done";
 }
 
-function ReasoningBlock({
-  text,
+function AnalysisSummary({
+  toolParts,
   isStreaming,
+  hasText,
 }: {
-  text: string;
+  toolParts: ToolPartLike[];
   isStreaming: boolean;
+  hasText: boolean;
 }) {
-  const [open, setOpen] = useState(isStreaming);
+  const [open, setOpen] = useState(false);
   const [elapsed, setElapsed] = useState(1);
   const startRef = useRef<number>(Date.now());
 
-  useEffect(() => {
-    if (isStreaming) {
-      startRef.current = Date.now();
-      setOpen(true);
-      const id = setInterval(() => {
-        setElapsed(
-          Math.max(1, Math.round((Date.now() - startRef.current) / 1000))
-        );
-      }, 500);
-      return () => clearInterval(id);
-    } else {
-      setOpen(false);
-    }
-  }, [isStreaming]);
+  const isWaitingForAnswer = isStreaming && !hasText;
 
-  if (!text.trim() && !isStreaming) return null;
+  useEffect(() => {
+    if (!isWaitingForAnswer) return;
+    startRef.current = Date.now();
+    const id = setInterval(() => {
+      setElapsed(
+        Math.max(1, Math.round((Date.now() - startRef.current) / 1000))
+      );
+    }, 500);
+    return () => clearInterval(id);
+  }, [isWaitingForAnswer]);
+
+  const runningTool = toolParts.find(
+    (p) => p.state === "input-streaming" || p.state === "input-available"
+  );
+
+  if (toolParts.length === 0) {
+    if (!isWaitingForAnswer) return null;
+    return (
+      <div className="mb-2 flex items-center gap-2 text-[12px] text-[#57534E]">
+        <Loader2
+          className="h-3.5 w-3.5 animate-spin text-[#1B49C8]"
+          strokeWidth={1.5}
+        />
+        <span>Analyzing ledger ({elapsed}s)…</span>
+      </div>
+    );
+  }
+
+  const primary = toolParts[0];
+  const primaryName =
+    primary.toolName ||
+    (primary.type.startsWith("tool-") ? primary.type.slice(5) : "tool");
+  const primaryLabel = TOOL_LABELS[primaryName] || primaryName;
+  const primarySummary =
+    primary.state === "output-available"
+      ? summarizeToolOutput(primaryName, primary.output)
+      : null;
+
+  const runningName = runningTool
+    ? TOOL_LABELS[
+        runningTool.toolName ||
+          (runningTool.type.startsWith("tool-")
+            ? runningTool.type.slice(5)
+            : "tool")
+      ] || "ledger lookup"
+    : null;
+
+  const headline = runningName
+    ? `Checking ${runningName.toLowerCase()}…`
+    : toolParts.length === 1
+      ? `${primaryLabel}${primarySummary ? ` · ${primarySummary}` : ""}`
+      : `Checked ${toolParts.length} ledger lookups`;
+
+  const hasError = toolParts.some((p) => p.state === "output-error");
 
   return (
-    <div className="mb-2.5 rounded-lg border border-[rgba(23,22,20,0.08)] bg-white">
+    <div className="mb-2.5">
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
-        className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-[12px] text-[#57534E] transition-colors duration-150 hover:text-[#171614]"
+        className="flex w-full items-center justify-between gap-2 rounded-lg border border-[rgba(23,22,20,0.08)] bg-white px-3 py-2 text-left text-[12px] text-[#57534E] transition-colors duration-150 hover:text-[#171614]"
       >
-        <span className="inline-flex items-center gap-2 font-medium">
-          {isStreaming ? (
+        <span className="flex min-w-0 items-center gap-2">
+          {runningTool || isWaitingForAnswer ? (
             <Loader2
-              className="h-3.5 w-3.5 animate-spin text-[#1B49C8]"
+              className="h-3.5 w-3.5 shrink-0 animate-spin text-[#1B49C8]"
               strokeWidth={1.5}
             />
           ) : (
-            <span className="h-1.5 w-1.5 rounded-full bg-[#78716C]" />
+            <span
+              className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                hasError ? "bg-[#DC2626]" : "bg-[#15803D]"
+              }`}
+            />
           )}
-          <span>
-            {isStreaming ? `Thinking (${elapsed}s)` : `Thought for ${elapsed}s`}
+          <span className="truncate font-medium text-[#171614]">
+            {headline}
           </span>
         </span>
-        {open ? (
-          <ChevronDown className="h-4 w-4 text-[#78716C]" strokeWidth={1.5} />
-        ) : (
-          <ChevronRight className="h-4 w-4 text-[#78716C]" strokeWidth={1.5} />
-        )}
+        <span className="inline-flex shrink-0 items-center gap-1 text-[11px] text-[#78716C]">
+          <span>{open ? "Hide" : "Details"}</span>
+          {open ? (
+            <ChevronDown className="h-3.5 w-3.5" strokeWidth={1.5} />
+          ) : (
+            <ChevronRight className="h-3.5 w-3.5" strokeWidth={1.5} />
+          )}
+        </span>
       </button>
       {open && (
-        <div className="border-t border-[rgba(23,22,20,0.06)] px-3 py-2.5 font-mono text-[12px] leading-5 text-[#57534E] whitespace-pre-wrap">
-          {text}
+        <div className="mt-1.5 space-y-1.5">
+          {toolParts.map((part, idx) => (
+            <ToolCallStep key={part.toolCallId || `tool-${idx}`} part={part} />
+          ))}
         </div>
       )}
     </div>
@@ -545,65 +596,41 @@ export function SpendingQaPanel({
                   );
                 }
 
+                const toolParts = msg.parts.filter(
+                  (p) => p.type.startsWith("tool-") || p.type === "dynamic-tool"
+                ) as unknown as ToolPartLike[];
+                const textParts = msg.parts.filter(
+                  (p): p is { type: "text"; text: string } =>
+                    p.type === "text" && Boolean(p.text)
+                );
+
                 return (
                   <div key={msg.id} className="space-y-1">
                     <div className="rounded-xl border border-[rgba(23,22,20,0.08)] bg-[#FAF9F6] p-3.5">
-                      {msg.parts.map((part, pIdx) => {
-                        if (part.type === "reasoning") {
-                          return (
-                            <ReasoningBlock
-                              key={`${msg.id}-r-${pIdx}`}
-                              text={part.text}
-                              isStreaming={part.state === "streaming"}
-                            />
-                          );
-                        }
+                      <AnalysisSummary
+                        toolParts={toolParts}
+                        isStreaming={msgStreaming}
+                        hasText={textParts.length > 0}
+                      />
 
-                        if (
-                          part.type.startsWith("tool-") ||
-                          part.type === "dynamic-tool"
-                        ) {
-                          return (
-                            <ToolCallStep
-                              key={`${msg.id}-t-${pIdx}`}
-                              part={part as unknown as ToolPartLike}
-                            />
-                          );
-                        }
-
-                        if (part.type === "text" && part.text) {
-                          return (
-                            <div
-                              key={`${msg.id}-txt-${pIdx}`}
-                              className="overflow-x-auto text-[13px] leading-6 text-[#171614] [&_li]:my-0.5 [&_ol]:list-decimal [&_ol]:pl-5 [&_p+p]:mt-2.5 [&_strong]:font-semibold [&_table]:my-2 [&_table]:w-full [&_table]:text-[12px] [&_td]:border-b [&_td]:border-[rgba(23,22,20,0.08)] [&_td]:px-2 [&_td]:py-1.5 [&_th]:border-b [&_th]:border-[rgba(23,22,20,0.14)] [&_th]:px-2 [&_th]:py-1.5 [&_th]:text-left [&_th]:font-medium [&_ul]:list-disc [&_ul]:pl-5"
-                            >
-                              <Streamdown
-                                animated={{
-                                  animation: "fadeIn",
-                                  duration: 150,
-                                  sep: "word",
-                                }}
-                                isAnimating={msgStreaming}
-                                caret={msgStreaming ? "block" : undefined}
-                              >
-                                {part.text}
-                              </Streamdown>
-                            </div>
-                          );
-                        }
-
-                        return null;
-                      })}
-
-                      {msgStreaming && msg.parts.length === 0 && (
-                        <div className="flex items-center gap-2 text-[13px] text-[#57534E]">
-                          <Loader2
-                            className="h-4 w-4 animate-spin text-[#1B49C8]"
-                            strokeWidth={1.5}
-                          />
-                          <span>Analyzing ledger…</span>
+                      {textParts.map((part, pIdx) => (
+                        <div
+                          key={`${msg.id}-txt-${pIdx}`}
+                          className="overflow-x-auto text-[13px] leading-6 text-[#171614] [&_li]:my-0.5 [&_ol]:list-decimal [&_ol]:pl-5 [&_p+p]:mt-2.5 [&_strong]:font-semibold [&_table]:my-2 [&_table]:w-full [&_table]:text-[12px] [&_td]:border-b [&_td]:border-[rgba(23,22,20,0.08)] [&_td]:px-2 [&_td]:py-1.5 [&_th]:border-b [&_th]:border-[rgba(23,22,20,0.14)] [&_th]:px-2 [&_th]:py-1.5 [&_th]:text-left [&_th]:font-medium [&_ul]:list-disc [&_ul]:pl-5"
+                        >
+                          <Streamdown
+                            animated={{
+                              animation: "fadeIn",
+                              duration: 150,
+                              sep: "word",
+                            }}
+                            isAnimating={msgStreaming}
+                            caret={msgStreaming ? "block" : undefined}
+                          >
+                            {part.text}
+                          </Streamdown>
                         </div>
-                      )}
+                      ))}
 
                       {!msgStreaming && citations.length > 0 && (
                         <div className="mt-3 border-t border-[rgba(23,22,20,0.08)] pt-3">
