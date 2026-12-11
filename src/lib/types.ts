@@ -23,8 +23,6 @@ export const SUPPORTED_TARGET_CURRENCIES = [
   "CAD",
 ] as const;
 
-export type CurrencyCode = string;
-
 export interface LineItem {
   description: string;
   quantity: number | null;
@@ -50,7 +48,7 @@ export type FlagCode =
   | "POLICY_VIOLATION"
   | "FX_UNAVAILABLE";
 
-export type FlagSeverity = "error" | "warning" | "info";
+export type FlagSeverity = "error" | "warning";
 
 export interface AuditFlag {
   id: string;
@@ -70,6 +68,7 @@ export interface FxConversion {
   convertedTotal: number;
   convertedTax: number | null;
   source: "frankfurter" | "currency-api" | "same-currency";
+  isLatestFallback?: boolean;
 }
 
 export interface ReceiptRecord {
@@ -80,7 +79,6 @@ export interface ReceiptRecord {
   previewDataUrl: string;
   sourceLanguage: string | null;
   extractionModel: string;
-  extractionMethod: "openrouter-vision" | "tesseract-fallback" | "manual";
   isReadable: boolean;
   readabilityScore: number; // 0..1
   readabilityNote: string | null;
@@ -97,7 +95,7 @@ export interface ReceiptRecord {
 
   confidence: FieldConfidence;
   userEditedFields: string[];
-  excluded: boolean; // e.g. user marks duplicate as excluded from totals
+  excluded: boolean;
 
   // Historical FX conversion to active target currency
   fx: FxConversion | null;
@@ -163,7 +161,7 @@ export interface CategoryTotal {
 }
 
 export interface WeeklyTotal {
-  weekKey: string; // e.g. 2025-W11
+  weekKey: string; // Monday ISO date YYYY-MM-DD (or 9999-99-99 for undated)
   weekLabel: string; // e.g. Mar 10
   amount: number;
   count: number;
@@ -176,11 +174,10 @@ export interface ReportSummary {
   includedCount: number;
   excludedCount: number;
   totalCount: number;
+  unconvertedIncludedCount: number;
   errorFlagCount: number;
   warningFlagCount: number;
   policyViolationCount: number;
-  duplicateCount: number;
-  unreadableCount: number;
   categories: CategoryTotal[];
   weekly: WeeklyTotal[];
 }
@@ -189,7 +186,7 @@ export interface MemberBalance {
   member: string;
   paid: number;
   share: number;
-  net: number; // positive = owed money, negative = owes money
+  net: number;
 }
 
 export interface SettlementTransfer {
@@ -208,17 +205,5 @@ export interface SplitSummary {
 export interface QaCitation {
   receiptId: string;
   merchant: string;
-  date: string | null;
   amountText: string;
-  reason?: string;
-}
-
-export interface QaMessage {
-  id: string;
-  role: "user" | "assistant";
-  content: string;
-  citations?: QaCitation[];
-  toolsUsed?: string[];
-  modelUsed?: string;
-  createdAt: string;
 }

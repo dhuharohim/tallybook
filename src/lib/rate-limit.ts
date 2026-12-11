@@ -3,7 +3,19 @@ interface Bucket {
   resetAt: number;
 }
 
+const MAX_BUCKETS = 1000;
 const buckets = new Map<string, Bucket>();
+
+function pruneExpired(now: number) {
+  if (buckets.size < MAX_BUCKETS) return;
+  for (const [k, v] of buckets) {
+    if (now >= v.resetAt) buckets.delete(k);
+  }
+  if (buckets.size >= MAX_BUCKETS) {
+    const oldestKey = buckets.keys().next().value;
+    if (oldestKey) buckets.delete(oldestKey);
+  }
+}
 
 export function checkRateLimit(
   key: string,
@@ -11,8 +23,9 @@ export function checkRateLimit(
   windowMs = 60_000
 ): { allowed: boolean; remaining: number; resetInSec: number } {
   const now = Date.now();
-  const existing = buckets.get(key);
+  pruneExpired(now);
 
+  const existing = buckets.get(key);
   if (!existing || now >= existing.resetAt) {
     buckets.set(key, { count: 1, resetAt: now + windowMs });
     return {

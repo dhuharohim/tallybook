@@ -3,6 +3,7 @@ import { auditAllReceipts, checkLineItemMismatch } from "../audit";
 import { computeReportSummary, filterReceipts } from "../analytics";
 import { generateCsvReport } from "../export";
 import { clearFxCache, convertReceiptAmount, roundCurrency } from "../fx";
+import { parseLocaleNumber } from "../openrouter";
 import { computeSplitSettlement } from "../split";
 import { DEFAULT_POLICY, type ReceiptRecord } from "../types";
 
@@ -15,7 +16,6 @@ function makeReceipt(overrides: Partial<ReceiptRecord> = {}): ReceiptRecord {
     previewDataUrl: "",
     sourceLanguage: "en",
     extractionModel: "meta/muse-ember-1.1:free",
-    extractionMethod: "openrouter-vision",
     isReadable: true,
     readabilityScore: 0.95,
     readabilityNote: null,
@@ -288,9 +288,60 @@ describe("Cost splitting, analytics, and CSV export reconciliation", () => {
     expect(summary.totalConverted).toBe(40.5);
 
     const csv = generateCsvReport([r1, r2, r3Excluded], summary);
+    expect(csv.startsWith("\uFEFF")).toBe(true);
     const lines = csv.split("\r\n");
     const totalRow = lines[lines.length - 1];
     expect(totalRow).toContain("TOTAL");
     expect(totalRow).toContain(",40.5,");
+  });
+
+  it("neutralizes CSV formula injection payloads and skips excluded receipts in error counts", () => {
+    const evil = makeReceipt({
+      id: "R-01",
+      merchant: "=CMD|' /C calc'!A0",
+    });
+    const dupExcluded = makeReceipt({
+      id: "R-02",
+      fileHash: "hash-1",
+      excluded: true,
+    });
+    const audited = auditAllReceipts([evil, dupExcluded], DEFAULT_POLICY, "USD");
+    const summary = computeReportSummary(audited, "USD");
+    expect(summary.errorFlagCount).toBe(0);
+
+    const csv = generateCsvReport(audited, summary);
+    expect(csv).toContain("'=CMD|");
+  });
+
+  it("parses European and Indonesian locale numbers accurately", () => {
+    expect(parseLocaleNumber("288,90 EUR")).toBe(288.9);
+    expect(parseLocaleNumber("Rp 188.700")).toBe(188700);
+    expect(parseLocaleNumber("1.250.000,50")).toBe(1250000.5);
+    expect(parseLocaleNumber("¥3,190")).toBe(3190);
+    expect(parseLocaleNumber("$46.80")).toBe(46.8);
+  });
+
+  it("clears UNREADABLE flag after manual repair and ignores non-alcoholic drinks", () => {
+    const repaired = makeReceipt({
+      id: "R-06",
+      isReadable: true,
+      readabilityScore: 0.1,
+      userEditedFields: ["merchant", "total"],
+      lineItems: [
+        { description: "Ginger Ale", quantity: 1, amount: 5.0 },
+        { description: "Root Beer Float", quantity: 1, amount: 8.5 },
+      ],
+    });
+    const [audited] = auditAllReceipts([repaired], DEFAULT_POLICY, "USD");
+    expect(audited.flags.some((f) => f.code === "UNREADABLE")).toBe(false);
+    expect(audited.flags.some((f) => f.code === "POLICY_VIOLATION")).toBe(false);
+  });
+
+  it("parses month filters like 'March 2025' and rejects invalid month strings", () => {
+    const rMar = makeReceipt({ id: "R-01", date: "2025-03-11" });
+    const rApr = makeReceipt({ id: "R-02", fileHash: "h2", date: "2025-04-02" });
+    expect(filterReceipts([rMar, rApr], { month: "March 2025" }).map((r) => r.id)).toEqual(["R-01"]);
+    expect(filterReceipts([rMar, rApr], { month: "2025-3" }).map((r) => r.id)).toEqual(["R-01"]);
+    expect(filterReceipts([rMar, rApr], { month: "not-a-month" })).toEqual([]);
   });
 });

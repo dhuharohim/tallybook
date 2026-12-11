@@ -12,11 +12,22 @@ import { checkRateLimit } from "@/lib/rate-limit";
 
 export const maxDuration = 60;
 
+const DATA_IMAGE_RE = /^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=\s]+$/;
+
 const RequestBodySchema = z.object({
-  imageDataUrl: z.string().min(30),
-  fileName: z.string().default("receipt.png"),
-  targetCurrency: z.string().default("USD"),
-  ocrTextHint: z.string().optional(),
+  imageDataUrl: z
+    .string()
+    .min(30)
+    .max(5_500_000)
+    .refine((v) => DATA_IMAGE_RE.test(v), {
+      message: "imageDataUrl must be a base64 data:image/* URL",
+    }),
+  fileName: z.string().max(255).default("receipt.png"),
+  targetCurrency: z
+    .string()
+    .regex(/^[A-Za-z]{3}$/)
+    .default("USD"),
+  ocrTextHint: z.string().max(4000).optional(),
 });
 
 const EXTRACTION_SYSTEM_PROMPT = `You are a meticulous financial receipt extraction engine.
@@ -50,14 +61,16 @@ Read the uploaded receipt image (which may be in any language, currency, date fo
 CRITICAL GUARDRAILS:
 1. NEVER invent, estimate, or guess any number, date, or merchant name. If a field is blurry, cut off, obscured, or missing, return null for that field and set its confidence to 0.
 2. If the image is heavily blurred, cropped so key totals/merchant are illegible, or is not a receipt at all, set "isReadable": false, "readabilityScore" below 0.4, leave unreadable fields as null, and explain why in "readabilityNote".
-3. Copy line item amounts and the printed total EXACTLY as printed on the receipt. Do NOT fix arithmetic mistakes on the receipt — downstream audit code verifies line-item math.
+3. Each lineItems[].amount MUST be the printed line TOTAL for that row (not unit price when quantity > 1). Copy amounts and printed total EXACTLY as shown — do NOT fix arithmetic mistakes on the receipt; downstream code audits line-item math.
 4. Do NOT convert currencies. Extract amounts strictly in the receipt's original currency.
-5. Interpret local number formatting carefully (e.g. European "184,50 €" -> 184.50; Indonesian "Rp 145.000" -> 145000; Japanese "¥3,200" -> 3200).
+5. Interpret local number formatting carefully (e.g. European "184,50 €" -> 184.50; Indonesian "Rp 188.700" -> 188700; Japanese "¥3,190" -> 3190).
 6. Output ONLY raw JSON with no markdown commentary.`;
 
 export async function POST(req: NextRequest) {
   const ip =
-    req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "local";
+    req.headers.get("x-real-ip") ||
+    req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
+    "local";
   const rl = checkRateLimit(`extract:${ip}`, 45, 60_000);
   if (!rl.allowed) {
     return NextResponse.json(
@@ -69,9 +82,9 @@ export async function POST(req: NextRequest) {
   let parsedBody: z.infer<typeof RequestBodySchema>;
   try {
     parsedBody = RequestBodySchema.parse(await req.json());
-  } catch (err) {
+  } catch {
     return NextResponse.json(
-      { error: "Invalid request payload", details: String(err) },
+      { error: "Invalid receipt upload payload." },
       { status: 400 }
     );
   }
@@ -81,21 +94,30 @@ export async function POST(req: NextRequest) {
     openrouter = resolveOpenRouterClient(req.headers.get("x-openrouter-key"));
   } catch (err) {
     return NextResponse.json(
-      { error: err instanceof Error ? err.message : "Missing OpenRouter API key" },
+      {
+        error:
+          err instanceof Error
+            ? err.message
+            : "OpenRouter API key is not configured.",
+      },
       { status: 500 }
     );
   }
 
   const models = getVisionModelChain();
-  const attemptedModels: Array<{ model: string; error?: string }> = [];
+  const attemptedModels: string[] = [];
   let extraction = null;
   let modelUsed = "";
+  const deadline = Date.now() + 45_000; // Leave >=15s for historical FX inside 60s budget
 
   const userPrompt = parsedBody.ocrTextHint
-    ? `Extract structured receipt data from this image (file: ${parsedBody.fileName}). Auxiliary OCR text hint (verify against the image, do not trust blindly):\n${parsedBody.ocrTextHint.slice(0, 1500)}`
+    ? `Extract structured receipt data from this image (file: ${parsedBody.fileName}). Auxiliary PDF text hint (verify against the image, do not trust blindly):\n${parsedBody.ocrTextHint.slice(0, 1500)}`
     : `Extract structured receipt data from this image (file: ${parsedBody.fileName}). Return ONLY the JSON object.`;
 
   for (const modelId of models) {
+    const remainingMs = deadline - Date.now();
+    if (remainingMs < 4000) break;
+    attemptedModels.push(modelId);
     try {
       const result = await generateText({
         model: openrouter.chat(modelId),
@@ -111,26 +133,24 @@ export async function POST(req: NextRequest) {
         ],
         temperature: 0,
         maxOutputTokens: 1600,
+        maxRetries: 0,
+        abortSignal: AbortSignal.timeout(Math.min(18_000, remainingMs)),
       });
 
       const rawJson = extractJsonFromText(result.text);
       const validated = ExtractedReceiptSchema.parse(rawJson);
       extraction = validated;
       modelUsed = modelId;
-      attemptedModels.push({ model: modelId });
       break;
-    } catch (err) {
-      attemptedModels.push({
-        model: modelId,
-        error: err instanceof Error ? err.message.slice(0, 160) : String(err),
-      });
+    } catch {
+      // Fall through to next vision model in chain
     }
   }
 
   if (!extraction) {
     return NextResponse.json(
       {
-        error: "All OpenRouter vision models failed or were rate-limited.",
+        error: "Remote vision models were unavailable or rate-limited.",
         attemptedModels,
       },
       { status: 502 }
@@ -149,9 +169,8 @@ export async function POST(req: NextRequest) {
         to: parsedBody.targetCurrency,
         date: extraction.date,
       });
-    } catch (err) {
-      fxError =
-        err instanceof Error ? err.message : "Failed to fetch exchange rate";
+    } catch {
+      fxError = `Historical exchange rate unavailable for ${extraction.currency} to ${parsedBody.targetCurrency.toUpperCase()}.`;
     }
   }
 

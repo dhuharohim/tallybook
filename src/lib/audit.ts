@@ -1,4 +1,4 @@
-import { formatMoney, isZeroDecimalCurrency } from "./fx";
+import { formatMoney, isZeroDecimalCurrency, roundCurrency } from "./fx";
 import type { AuditFlag, ReceiptRecord, SpendingPolicy } from "./types";
 
 const ALCOHOL_KEYWORDS = [
@@ -42,7 +42,7 @@ const ALCOHOL_KEYWORDS = [
   "pint of",
   "ビール",
   "生ビール",
-  "酒",
+  "日本酒",
   "ワイン",
   "ハイボール",
 ];
@@ -53,6 +53,14 @@ const ALCOHOL_REGEX = new RegExp(
   ).join("|")})([^a-zA-Z]|$)`,
   "i"
 );
+
+const NON_ALCOHOL_EXCLUSION_RE =
+  /\b(ginger\s+ale|root\s+beer|non[-\s]?alcoholic|alcohol[-\s]?free|0\.0%|0%|vinegar|cooking\s+wine|bir\s+pletok)\b/i;
+
+function isAlcoholText(text: string): boolean {
+  if (NON_ALCOHOL_EXCLUSION_RE.test(text)) return false;
+  return ALCOHOL_REGEX.test(text);
+}
 
 export function normalizeMerchant(name: string | null): string {
   if (!name) return "";
@@ -70,42 +78,62 @@ function dateDiffDays(a: string | null, b: string | null): number | null {
   return Math.abs(Math.round((da - db) / 86_400_000));
 }
 
-export function checkLineItemMismatch(receipt: ReceiptRecord): AuditFlag | null {
-  if (receipt.total === null) return null;
-  const validAmounts = receipt.lineItems
-    .map((item) => item.amount)
-    .filter((v): v is number => typeof v === "number" && Number.isFinite(v));
+export interface LineMathExpected {
+  expected: number;
+  includesTax: boolean;
+  lineSum: number;
+}
 
-  if (validAmounts.length === 0) return null;
+/**
+ * Computes expected total from line items (+ tax when tax-exclusive is closer to printed total).
+ * Returns null if lineItems is empty or contains unreadable (null) item amounts.
+ */
+export function computeExpectedLineTotal(
+  receipt: ReceiptRecord
+): LineMathExpected | null {
+  if (receipt.total === null || receipt.lineItems.length === 0) return null;
+  // Do not false-flag when some line items could not be parsed
+  if (
+    receipt.lineItems.some(
+      (item) => typeof item.amount !== "number" || !Number.isFinite(item.amount)
+    )
+  ) {
+    return null;
+  }
 
-  const lineSum = validAmounts.reduce((acc, n) => acc + n, 0);
   const currency = receipt.currency || "USD";
-  const tolerance = isZeroDecimalCurrency(currency)
-    ? Math.max(2, Math.abs(receipt.total) * 0.005)
-    : Math.max(0.03, Math.abs(receipt.total) * 0.005);
-
-  // Check both tax-inclusive (lineSum == total) and tax-exclusive (lineSum + tax == total)
+  const lineSum = receipt.lineItems.reduce(
+    (acc, item) => acc + (item.amount as number),
+    0
+  );
   const diffDirect = Math.abs(lineSum - receipt.total);
   const diffWithTax =
     receipt.tax !== null
       ? Math.abs(lineSum + receipt.tax - receipt.total)
       : Number.POSITIVE_INFINITY;
 
-  // Also check if subtotal matches lineSum and subtotal + tax matches total
-  const diffViaSubtotal =
-    receipt.subtotal !== null && receipt.tax !== null
-      ? Math.abs(receipt.subtotal + receipt.tax - receipt.total) +
-        Math.abs(lineSum - receipt.subtotal)
-      : Number.POSITIVE_INFINITY;
+  const includesTax = receipt.tax !== null && diffWithTax < diffDirect;
+  const rawExpected = includesTax ? lineSum + (receipt.tax ?? 0) : lineSum;
+  return {
+    expected: roundCurrency(rawExpected, currency),
+    includesTax,
+    lineSum: roundCurrency(lineSum, currency),
+  };
+}
 
-  const bestDiff = Math.min(diffDirect, diffWithTax, diffViaSubtotal);
+export function checkLineItemMismatch(receipt: ReceiptRecord): AuditFlag | null {
+  const math = computeExpectedLineTotal(receipt);
+  if (!math || receipt.total === null) return null;
+
+  const currency = receipt.currency || "USD";
+  const tolerance = isZeroDecimalCurrency(currency)
+    ? Math.max(2, Math.abs(receipt.total) * 0.005)
+    : Math.max(0.03, Math.abs(receipt.total) * 0.005);
+
+  const bestDiff = Math.abs(math.expected - receipt.total);
   if (bestDiff <= tolerance) return null;
 
-  const expected =
-    receipt.tax !== null && diffWithTax < diffDirect
-      ? lineSum + receipt.tax
-      : lineSum;
-  const delta = receipt.total - expected;
+  const delta = roundCurrency(receipt.total - math.expected, currency);
   const sign = delta > 0 ? "+" : "";
 
   return {
@@ -114,8 +142,8 @@ export function checkLineItemMismatch(receipt: ReceiptRecord): AuditFlag | null 
     severity: "error",
     field: "total",
     message: `Printed total (${formatMoney(receipt.total, currency)}) does not match line items${
-      receipt.tax !== null && diffWithTax < diffDirect ? " + tax" : ""
-    } (${formatMoney(expected, currency)}, diff ${sign}${formatMoney(delta, currency)}).`,
+      math.includesTax ? " + tax" : ""
+    } (${formatMoney(math.expected, currency)}, diff ${sign}${formatMoney(delta, currency)}).`,
   };
 }
 
@@ -126,7 +154,10 @@ export function checkPolicyViolations(
 ): AuditFlag[] {
   if (!policy.enabled || !receipt.isReadable) return [];
   const flags: AuditFlag[] = [];
-  const converted = receipt.fx?.convertedTotal ?? null;
+  const converted =
+    receipt.fx && receipt.fx.to.toUpperCase() === targetCurrency.toUpperCase()
+      ? receipt.fx.convertedTotal
+      : null;
 
   if (
     policy.maxMealAmount !== null &&
@@ -159,10 +190,10 @@ export function checkPolicyViolations(
 
   if (policy.blockAlcohol) {
     const matchedItem = receipt.lineItems.find((item) =>
-      ALCOHOL_REGEX.test(item.description)
+      isAlcoholText(item.description)
     );
     const matchedMerchant =
-      !matchedItem && receipt.merchant && ALCOHOL_REGEX.test(receipt.merchant);
+      !matchedItem && receipt.merchant && isAlcoholText(receipt.merchant);
     if (matchedItem || matchedMerchant) {
       flags.push({
         id: `${receipt.id}-policy-alcohol`,
@@ -203,10 +234,15 @@ export function auditAllReceipts(
     const flags: AuditFlag[] = [];
     const edited = new Set(receipt.userEditedFields);
 
-    // 1. Unreadable receipt check
+    // 1. Unreadable receipt check — clears once the user manually supplies core values
     const allCoreEmpty =
-      !receipt.merchant && receipt.total === null && !receipt.date;
-    if (!receipt.isReadable || receipt.readabilityScore < 0.45 || allCoreEmpty) {
+      !receipt.merchant?.trim() && receipt.total === null && !receipt.date;
+    const manuallyRepaired =
+      receipt.isReadable && edited.size > 0 && !allCoreEmpty;
+    if (
+      !manuallyRepaired &&
+      (!receipt.isReadable || receipt.readabilityScore < 0.45 || allCoreEmpty)
+    ) {
       flags.push({
         id: `${receipt.id}-unreadable`,
         code: "UNREADABLE",
@@ -235,7 +271,9 @@ export function auditAllReceipts(
       flags.push({
         id: `${receipt.id}-missing`,
         code: "MISSING_FIELD",
-        severity: missingList.some((f) => f.key === "total" || f.key === "currency")
+        severity: missingList.some(
+          (f) => f.key === "total" || f.key === "currency"
+        )
           ? "error"
           : "warning",
         field: missingList[0].key,
@@ -269,47 +307,59 @@ export function auditAllReceipts(
     const mathFlag = checkLineItemMismatch(receipt);
     if (mathFlag) flags.push(mathFlag);
 
-    // 5. Exact & likely duplicate check against earlier receipts
-    for (let prevIdx = 0; prevIdx < idx; prevIdx++) {
-      const other = receipts[prevIdx];
-      if (receipt.fileHash && other.fileHash && receipt.fileHash === other.fileHash) {
-        flags.push({
-          id: `${receipt.id}-dup-exact-${other.id}`,
-          code: "EXACT_DUPLICATE",
-          severity: "error",
-          relatedReceiptId: other.id,
-          message: `Exact duplicate file of ${other.id} (${other.merchant || other.fileName}). Exclude one copy before exporting.`,
-        });
-        break;
-      }
+    // 5. Duplicate detection: check exact SHA-256 across all active earlier receipts FIRST, then fuzzy match
+    const earlierActive = receipts
+      .slice(0, idx)
+      .filter((other) => !other.excluded);
 
+    const exactDup = earlierActive.find(
+      (other) =>
+        Boolean(receipt.fileHash) &&
+        Boolean(other.fileHash) &&
+        receipt.fileHash === other.fileHash
+    );
+
+    if (exactDup) {
+      flags.push({
+        id: `${receipt.id}-dup-exact-${exactDup.id}`,
+        code: "EXACT_DUPLICATE",
+        severity: "error",
+        relatedReceiptId: exactDup.id,
+        message: `Exact duplicate file of ${exactDup.id} (${exactDup.merchant || exactDup.fileName}). Exclude one copy before exporting.`,
+      });
+    } else {
       const m1 = normalizeMerchant(receipt.merchant);
-      const m2 = normalizeMerchant(other.merchant);
-      const sameMerchant =
-        m1.length > 2 && m2.length > 2 && (m1 === m2 || m1.includes(m2) || m2.includes(m1));
-      const sameCurrency =
-        Boolean(receipt.currency) &&
-        receipt.currency?.toUpperCase() === other.currency?.toUpperCase();
-      const sameTotal =
-        receipt.total !== null &&
-        other.total !== null &&
-        Math.abs(receipt.total - other.total) <= 0.01;
-      const dDiff = dateDiffDays(receipt.date, other.date);
-      const closeDate = dDiff !== null ? dDiff <= 1 : receipt.date === other.date;
+      const likelyDup = earlierActive.find((other) => {
+        const m2 = normalizeMerchant(other.merchant);
+        const sameMerchant =
+          m1.length > 2 &&
+          m2.length > 2 &&
+          (m1 === m2 || m1.includes(m2) || m2.includes(m1));
+        const sameCurrency =
+          Boolean(receipt.currency) &&
+          receipt.currency?.toUpperCase() === other.currency?.toUpperCase();
+        const sameTotal =
+          receipt.total !== null &&
+          other.total !== null &&
+          Math.abs(receipt.total - other.total) <= 0.01;
+        // Require both dates to be present so undated receipts aren't falsely paired
+        const dDiff = dateDiffDays(receipt.date, other.date);
+        const closeDate = dDiff !== null && dDiff <= 1;
+        return sameMerchant && sameCurrency && sameTotal && closeDate;
+      });
 
-      if (sameMerchant && sameCurrency && sameTotal && closeDate) {
+      if (likelyDup) {
         flags.push({
-          id: `${receipt.id}-dup-likely-${other.id}`,
+          id: `${receipt.id}-dup-likely-${likelyDup.id}`,
           code: "LIKELY_DUPLICATE",
           severity: "warning",
-          relatedReceiptId: other.id,
-          message: `Likely duplicate of ${other.id} (same merchant, amount, and date).`,
+          relatedReceiptId: likelyDup.id,
+          message: `Likely duplicate of ${likelyDup.id} (same merchant, amount, and date).`,
         });
-        break;
       }
     }
 
-    // 6. FX error
+    // 6. FX error or latest-spot fallback notice
     if (receipt.fxError && receipt.total !== null && receipt.currency) {
       flags.push({
         id: `${receipt.id}-fx-error`,
@@ -317,6 +367,14 @@ export function auditAllReceipts(
         severity: "error",
         field: "currency",
         message: receipt.fxError,
+      });
+    } else if (receipt.fx?.isLatestFallback) {
+      flags.push({
+        id: `${receipt.id}-fx-latest`,
+        code: "FX_UNAVAILABLE",
+        severity: "warning",
+        field: "date",
+        message: `Historical rate for ${receipt.fx.requestedDate} was unavailable; converted using latest rate (${receipt.fx.rateDate}).`,
       });
     }
 

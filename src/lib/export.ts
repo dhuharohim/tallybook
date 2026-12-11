@@ -1,9 +1,15 @@
-import { formatMoney, roundCurrency } from "./fx";
+import { formatMoney } from "./fx";
 import type { ReceiptRecord, ReportSummary, SplitSummary } from "./types";
+
+const FORMULA_PREFIX_RE = /^[=+\-@\t\r]/;
 
 function escapeCsv(value: string | number | null | undefined): string {
   if (value === null || value === undefined) return "";
-  const str = String(value);
+  let str = String(value);
+  // Neutralize CSV formula injection (CWE-1236) for string cells (preserve negative numeric values)
+  if (typeof value === "string" && FORMULA_PREFIX_RE.test(str)) {
+    str = `'${str}`;
+  }
   if (/[",\n\r]/.test(str)) {
     return `"${str.replace(/"/g, '""')}"`;
   }
@@ -34,38 +40,27 @@ export function generateCsvReport(
     "File Name",
   ];
 
-  const rows = receipts.map((r) => [
-    r.id,
-    r.excluded ? "Excluded" : "Included",
-    r.date ?? "",
-    r.merchant ?? "",
-    r.category ?? "",
-    r.currency ?? "",
-    r.total ?? "",
-    r.tax ?? "",
-    r.fx ? r.fx.rate.toFixed(6) : "",
-    r.fx?.rateDate ?? "",
-    r.fx?.source ?? "",
-    r.fx ? r.fx.convertedTotal : "",
-    r.fx?.convertedTax ?? "",
-    r.paidBy,
-    r.flags.map((f) => `${f.code}: ${f.message}`).join(" | "),
-    r.fileName,
-  ]);
-
-  // Deterministic total verification row (sum of Included converted rows)
-  const verifiedTotal = roundCurrency(
-    receipts
-      .filter((r) => !r.excluded && r.fx)
-      .reduce((sum, r) => sum + (r.fx?.convertedTotal ?? 0), 0),
-    target
-  );
-  const verifiedTax = roundCurrency(
-    receipts
-      .filter((r) => !r.excluded && r.fx?.convertedTax !== null)
-      .reduce((sum, r) => sum + (r.fx?.convertedTax ?? 0), 0),
-    target
-  );
+  const rows = receipts.map((r) => {
+    const validFx = r.fx && r.fx.to.toUpperCase() === target ? r.fx : null;
+    return [
+      r.id,
+      r.excluded ? "Excluded" : "Included",
+      r.date ?? "",
+      r.merchant ?? "",
+      r.category ?? "",
+      r.currency ?? "",
+      r.total ?? "",
+      r.tax ?? "",
+      validFx ? validFx.rate.toFixed(6) : "",
+      validFx?.rateDate ?? "",
+      validFx?.source ?? "",
+      validFx ? validFx.convertedTotal : "",
+      validFx?.convertedTax ?? "",
+      r.paidBy,
+      r.flags.map((f) => `${f.code}: ${f.message}`).join(" | "),
+      r.fileName,
+    ];
+  });
 
   rows.push([
     "TOTAL",
@@ -79,16 +74,46 @@ export function generateCsvReport(
     "",
     "",
     "",
-    verifiedTotal,
-    verifiedTax,
+    summary.totalConverted,
+    summary.totalTaxConverted,
     "",
-    "",
+    summary.unconvertedIncludedCount > 0
+      ? `${summary.unconvertedIncludedCount} receipt(s) missing FX`
+      : "",
     "",
   ]);
 
-  return [headers, ...rows]
-    .map((row) => row.map(escapeCsv).join(","))
-    .join("\r\n");
+  // Prepend UTF-8 BOM so Excel renders Japanese/European Unicode cleanly
+  return (
+    "\uFEFF" +
+    [headers, ...rows].map((row) => row.map(escapeCsv).join(",")).join("\r\n")
+  );
+}
+
+/**
+ * jsPDF standard Helvetica supports WinAnsi/Latin-1 only. Replace unsupported currency glyphs
+ * and non-Latin scripts cleanly so exported PDFs never show corrupted mojibake.
+ */
+function pdfSafeText(input: string, fallbackLabel?: string): string {
+  const replaced = input
+    .replace(/¥/g, "JPY ")
+    .replace(/₹/g, "INR ")
+    .replace(/₩/g, "KRW ")
+    .replace(/₫/g, "VND ")
+    .replace(/€/g, "EUR ")
+    .replace(/£/g, "GBP ")
+    .replace(/[—–]/g, "-")
+    .replace(/[^\x20-\x7E\xA0-\xFF]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  if (replaced.length >= 2) return replaced;
+  return fallbackLabel ? `${fallbackLabel} (non-Latin)` : "Non-Latin text";
+}
+
+function pdfSafeMoney(amount: number | null, currency: string | null): string {
+  if (amount === null) return "Missing";
+  return pdfSafeText(formatMoney(amount, currency));
 }
 
 export async function downloadPdfReport(
@@ -106,71 +131,73 @@ export async function downloadPdfReport(
 
   doc.setFont("helvetica", "bold");
   doc.setFontSize(18);
-  doc.setTextColor(20, 25, 35);
+  doc.setTextColor(23, 22, 20);
   doc.text("Tallybook Expense Report", 40, 44);
 
   doc.setFont("helvetica", "normal");
   doc.setFontSize(10);
-  doc.setTextColor(90, 100, 117);
+  doc.setTextColor(87, 83, 78);
   doc.text(
-    `Generated ${generatedAt} UTC  |  Report Currency: ${target}  |  Included Receipts: ${summary.includedCount} (${summary.excludedCount} excluded)`,
+    `Generated ${generatedAt} UTC  |  Report Currency: ${target}  |  Included: ${summary.includedCount} (${summary.excludedCount} excluded)`,
     40,
     62
   );
 
-  // Summary bar
-  const verifiedTotal = roundCurrency(
-    receipts
-      .filter((r) => !r.excluded && r.fx)
-      .reduce((sum, r) => sum + (r.fx?.convertedTotal ?? 0), 0),
-    target
-  );
-  const verifiedTax = roundCurrency(
-    receipts
-      .filter((r) => !r.excluded && r.fx?.convertedTax !== null)
-      .reduce((sum, r) => sum + (r.fx?.convertedTax ?? 0), 0),
-    target
-  );
-
   autoTable(doc, {
     startY: 76,
-    head: [["Total Spend", "Total Tax", "Included Receipts", "Audit Flags", "Policy Violations"]],
+    head: [
+      [
+        "Total Spend",
+        "Total Tax",
+        "Included Receipts",
+        "Audit Flags",
+        "Policy Violations",
+      ],
+    ],
     body: [
       [
-        formatMoney(verifiedTotal, target),
-        formatMoney(verifiedTax, target),
+        pdfSafeMoney(summary.totalConverted, target),
+        pdfSafeMoney(summary.totalTaxConverted, target),
         String(summary.includedCount),
         `${summary.errorFlagCount} errors / ${summary.warningFlagCount} warnings`,
         String(summary.policyViolationCount),
       ],
     ],
     theme: "grid",
-    headStyles: { fillColor: [20, 25, 35], textColor: 255, fontSize: 9 },
+    headStyles: { fillColor: [23, 22, 20], textColor: 255, fontSize: 9 },
     bodyStyles: { fontSize: 10, fontStyle: "bold" },
     margin: { left: 40, right: 40 },
   });
 
-  const afterSummaryY =
+  const getLastY = () =>
     (doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable
       ?.finalY ?? 130;
 
-  // Main itemized ledger
+  const afterSummaryY = getLastY();
+
   doc.setFont("helvetica", "bold");
   doc.setFontSize(12);
-  doc.setTextColor(20, 25, 35);
+  doc.setTextColor(23, 22, 20);
   doc.text("Itemized Expense Ledger", 40, afterSummaryY + 24);
 
-  const ledgerBody = receipts.map((r) => [
-    r.id,
-    r.excluded ? "Excluded" : "Included",
-    r.date ?? "Missing",
-    r.merchant ?? "Unreadable",
-    r.category ?? "Uncategorized",
-    r.total !== null ? formatMoney(r.total, r.currency) : "Missing",
-    r.fx ? `${r.fx.rate.toFixed(4)} (${r.fx.rateDate})` : "—",
-    r.fx ? formatMoney(r.fx.convertedTotal, target) : "—",
-    r.flags.length > 0 ? r.flags.map((f) => f.code).join(", ") : "OK",
-  ]);
+  const ledgerBody = receipts.map((r) => {
+    const validFx = r.fx && r.fx.to.toUpperCase() === target ? r.fx : null;
+    const merchantLabel = r.merchant
+      ? pdfSafeText(r.merchant, r.fileName.replace(/\.[^.]+$/, ""))
+      : "Unreadable";
+
+    return [
+      r.id,
+      r.excluded ? "Excluded" : "Included",
+      r.date ?? "Missing",
+      merchantLabel,
+      r.category ?? "Uncategorized",
+      pdfSafeMoney(r.total, r.currency),
+      validFx ? `${validFx.rate.toFixed(4)} (${validFx.rateDate})` : "-",
+      validFx ? pdfSafeMoney(validFx.convertedTotal, target) : "-",
+      r.flags.length > 0 ? r.flags.map((f) => f.code).join(", ") : "OK",
+    ];
+  });
 
   ledgerBody.push([
     "TOTAL",
@@ -180,8 +207,10 @@ export async function downloadPdfReport(
     "",
     "",
     "",
-    formatMoney(verifiedTotal, target),
-    "",
+    pdfSafeMoney(summary.totalConverted, target),
+    summary.unconvertedIncludedCount > 0
+      ? `${summary.unconvertedIncludedCount} missing FX`
+      : "",
   ]);
 
   autoTable(doc, {
@@ -201,10 +230,13 @@ export async function downloadPdfReport(
     ],
     body: ledgerBody,
     theme: "striped",
-    headStyles: { fillColor: [30, 79, 216], textColor: 255, fontSize: 8.5 },
+    headStyles: { fillColor: [27, 73, 200], textColor: 255, fontSize: 8.5 },
     bodyStyles: { fontSize: 8.5 },
     didParseCell(hookData) {
-      if (hookData.row.index === ledgerBody.length - 1) {
+      if (
+        hookData.section === "body" &&
+        hookData.row.index === ledgerBody.length - 1
+      ) {
         hookData.cell.styles.fontStyle = "bold";
         hookData.cell.styles.fillColor = [235, 240, 252];
       }
@@ -212,47 +244,51 @@ export async function downloadPdfReport(
     margin: { left: 40, right: 40 },
   });
 
-  const afterLedgerY =
-    (doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable
-      ?.finalY ?? 360;
-
-  // Category breakdown + optional Split Settlement
   if (summary.categories.length > 0) {
+    let y = getLastY() + 26;
+    if (y > 495) {
+      doc.addPage();
+      y = 48;
+    }
     doc.setFont("helvetica", "bold");
     doc.setFontSize(11);
-    doc.text("Category Breakdown", 40, afterLedgerY + 24);
+    doc.setTextColor(23, 22, 20);
+    doc.text("Category Breakdown", 40, y);
 
     autoTable(doc, {
-      startY: afterLedgerY + 32,
+      startY: y + 8,
       head: [["Category", "Receipts", `Converted Total (${target})`, "Share"]],
       body: summary.categories.map((c) => [
         c.category,
         String(c.count),
-        formatMoney(c.amount, target),
+        pdfSafeMoney(c.amount, target),
         `${c.sharePct}%`,
       ]),
       theme: "grid",
-      headStyles: { fillColor: [20, 25, 35], textColor: 255, fontSize: 8.5 },
+      headStyles: { fillColor: [23, 22, 20], textColor: 255, fontSize: 8.5 },
       bodyStyles: { fontSize: 8.5 },
       margin: { left: 40, right: 420 },
     });
   }
 
   if (split && split.transfers.length > 0) {
-    const afterCatY =
-      (doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable
-        ?.finalY ?? afterLedgerY + 120;
+    let y = getLastY() + 26;
+    if (y > 495) {
+      doc.addPage();
+      y = 48;
+    }
     doc.setFont("helvetica", "bold");
     doc.setFontSize(11);
-    doc.text("Cost Split Settlement", 40, afterCatY + 24);
+    doc.setTextColor(23, 22, 20);
+    doc.text("Cost Split Settlement", 40, y);
 
     autoTable(doc, {
-      startY: afterCatY + 32,
+      startY: y + 8,
       head: [["From", "Pays To", `Amount (${target})`]],
       body: split.transfers.map((t) => [
-        t.from,
-        t.to,
-        formatMoney(t.amount, target),
+        pdfSafeText(t.from),
+        pdfSafeText(t.to),
+        pdfSafeMoney(t.amount, target),
       ]),
       theme: "grid",
       headStyles: { fillColor: [21, 128, 61], textColor: 255, fontSize: 8.5 },
@@ -261,5 +297,7 @@ export async function downloadPdfReport(
     });
   }
 
-  doc.save(`tallybook-expense-report-${target.toLowerCase()}-${new Date().toISOString().slice(0, 10)}.pdf`);
+  doc.save(
+    `tallybook-expense-report-${target.toLowerCase()}-${new Date().toISOString().slice(0, 10)}.pdf`
+  );
 }
