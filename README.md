@@ -4,7 +4,8 @@
 
 Turn a messy batch of multilingual, multi-currency receipts (paper photos, PDF invoices, and screenshots) into a single-currency, audited expense report with historical exchange rates, automatic flag checks, source-linked Q&A, spending policies, cost splitting, and CSV/PDF export.
 
-- **Live App:** _(deployed to Vercel — URL updated after deploy)_
+- **Live App:** [https://tallybook-blond.vercel.app](https://tallybook-blond.vercel.app)
+- **GitHub Repo:** [https://github.com/dhuharohim/tallybook](https://github.com/dhuharohim/tallybook)
 - **Track:** AI for work (`PS-02`)
 - **Demo Video:** _(up to 3 minutes — link added before submission)_
 
