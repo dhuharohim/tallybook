@@ -1,0 +1,296 @@
+import { describe, expect, it, vi, beforeEach } from "vitest";
+import { auditAllReceipts, checkLineItemMismatch } from "../audit";
+import { computeReportSummary, filterReceipts } from "../analytics";
+import { generateCsvReport } from "../export";
+import { clearFxCache, convertReceiptAmount, roundCurrency } from "../fx";
+import { computeSplitSettlement } from "../split";
+import { DEFAULT_POLICY, type ReceiptRecord } from "../types";
+
+function makeReceipt(overrides: Partial<ReceiptRecord> = {}): ReceiptRecord {
+  return {
+    id: "R-01",
+    fileName: "sample.png",
+    fileType: "image/png",
+    fileHash: "hash-1",
+    previewDataUrl: "",
+    sourceLanguage: "en",
+    extractionModel: "meta/muse-ember-1.1:free",
+    extractionMethod: "openrouter-vision",
+    isReadable: true,
+    readabilityScore: 0.95,
+    readabilityNote: null,
+    merchant: "Blue Bottle Coffee",
+    date: "2025-03-14",
+    total: 15.0,
+    subtotal: 13.5,
+    tax: 1.5,
+    currency: "USD",
+    category: "Meals",
+    lineItems: [
+      { description: "Latte", quantity: 1, amount: 6.5 },
+      { description: "Croissant", quantity: 1, amount: 7.0 },
+    ],
+    confidence: {
+      merchant: 0.96,
+      date: 0.95,
+      total: 0.98,
+      currency: 0.99,
+      tax: 0.92,
+      category: 0.9,
+    },
+    userEditedFields: [],
+    excluded: false,
+    fx: {
+      from: "USD",
+      to: "USD",
+      rate: 1,
+      rateDate: "2025-03-14",
+      requestedDate: "2025-03-14",
+      convertedTotal: 15.0,
+      convertedTax: 1.5,
+      source: "same-currency",
+    },
+    fxError: null,
+    flags: [],
+    paidBy: "Alex",
+    splitAmong: ["Alex", "Sam"],
+    createdAt: "2026-12-11T15:30:00Z",
+    ...overrides,
+  };
+}
+
+describe("FX conversion engine", () => {
+  beforeEach(() => clearFxCache());
+
+  it("handles same-currency conversion without network calls", async () => {
+    const fetchSpy = vi.fn();
+    const res = await convertReceiptAmount({
+      total: 42.5,
+      tax: 4.25,
+      from: "USD",
+      to: "USD",
+      date: "2025-03-14",
+      fetchImpl: fetchSpy as unknown as typeof fetch,
+    });
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(res.convertedTotal).toBe(42.5);
+    expect(res.source).toBe("same-currency");
+  });
+
+  it("uses Frankfurter historical rates and rounds accurately", async () => {
+    const mockFetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        date: "2025-03-14",
+        rates: { USD: 0.0067266 },
+      }),
+    });
+
+    const res = await convertReceiptAmount({
+      total: 3200,
+      tax: 291,
+      from: "JPY",
+      to: "USD",
+      date: "2025-03-14",
+      fetchImpl: mockFetch as unknown as typeof fetch,
+    });
+
+    expect(res.source).toBe("frankfurter");
+    expect(res.rateDate).toBe("2025-03-14");
+    expect(res.convertedTotal).toBe(roundCurrency(3200 * 0.0067266, "USD"));
+    expect(res.convertedTax).toBe(roundCurrency(291 * 0.0067266, "USD"));
+  });
+
+  it("falls back to currency-api when Frankfurter does not support a currency", async () => {
+    const mockFetch = vi
+      .fn()
+      .mockResolvedValueOnce({ ok: false, status: 404 })
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          date: "2025-03-14",
+          vnd: { usd: 0.0000392 },
+        }),
+      });
+
+    const res = await convertReceiptAmount({
+      total: 250000,
+      tax: null,
+      from: "VND",
+      to: "USD",
+      date: "2025-03-14",
+      fetchImpl: mockFetch as unknown as typeof fetch,
+    });
+
+    expect(res.source).toBe("currency-api");
+    expect(res.convertedTotal).toBe(9.8);
+  });
+});
+
+describe("Audit, math mismatch, duplicate, and policy checks", () => {
+  it("passes valid tax-exclusive and tax-inclusive line item totals", () => {
+    const taxExclusive = makeReceipt();
+    expect(checkLineItemMismatch(taxExclusive)).toBeNull();
+
+    const taxInclusive = makeReceipt({
+      total: 13.5,
+      tax: 1.23,
+      subtotal: null,
+    });
+    expect(checkLineItemMismatch(taxInclusive)).toBeNull();
+  });
+
+  it("flags line-item total mismatch with exact difference", () => {
+    const mismatched = makeReceipt({
+      total: 48.0,
+      tax: 3.0,
+      subtotal: 30.0,
+      lineItems: [
+        { description: "Fish & Chips", quantity: 1, amount: 18.0 },
+        { description: "Salad", quantity: 1, amount: 12.0 },
+      ],
+    });
+    const flag = checkLineItemMismatch(mismatched);
+    expect(flag).not.toBeNull();
+    expect(flag?.code).toBe("TOTAL_MISMATCH");
+    expect(flag?.message).toContain("$48.00");
+  });
+
+  it("flags unreadable blurry receipts without inventing numbers", () => {
+    const blurry = makeReceipt({
+      id: "R-05",
+      isReadable: false,
+      readabilityScore: 0.2,
+      merchant: null,
+      date: null,
+      total: null,
+      currency: null,
+      category: null,
+      fx: null,
+    });
+    const [audited] = auditAllReceipts([blurry], DEFAULT_POLICY, "USD");
+    expect(audited.flags.some((f) => f.code === "UNREADABLE")).toBe(true);
+    expect(audited.flags.some((f) => f.code === "MISSING_FIELD")).toBe(true);
+  });
+
+  it("detects both exact hash duplicates and likely fuzzy duplicates", () => {
+    const r1 = makeReceipt({ id: "R-01", fileHash: "same-sha" });
+    const r2 = makeReceipt({ id: "R-02", fileHash: "same-sha" });
+    const r3 = makeReceipt({
+      id: "R-03",
+      fileHash: "different-sha",
+      merchant: "Blue Bottle Coffee!",
+      date: "2025-03-15",
+    });
+
+    const audited = auditAllReceipts([r1, r2, r3], DEFAULT_POLICY, "USD");
+    expect(audited[0].flags.length).toBe(0);
+    expect(audited[1].flags.some((f) => f.code === "EXACT_DUPLICATE")).toBe(true);
+    expect(audited[2].flags.some((f) => f.code === "LIKELY_DUPLICATE")).toBe(true);
+  });
+
+  it("flags spending policy violations for meal limits and alcohol items", () => {
+    const r = makeReceipt({
+      category: "Meals",
+      total: 75,
+      fx: {
+        from: "USD",
+        to: "USD",
+        rate: 1,
+        rateDate: "2025-03-14",
+        requestedDate: "2025-03-14",
+        convertedTotal: 75,
+        convertedTax: 5,
+        source: "same-currency",
+      },
+      lineItems: [
+        { description: "Steak", quantity: 1, amount: 55 },
+        { description: "Craft IPA Beer", quantity: 2, amount: 15 },
+      ],
+    });
+    const [audited] = auditAllReceipts([r], DEFAULT_POLICY, "USD");
+    const policyFlags = audited.flags.filter((f) => f.code === "POLICY_VIOLATION");
+    expect(policyFlags.length).toBe(2);
+  });
+});
+
+describe("Cost splitting, analytics, and CSV export reconciliation", () => {
+  it("computes minimum transfers for split costs", () => {
+    const r1 = makeReceipt({
+      id: "R-01",
+      paidBy: "Alex",
+      splitAmong: ["Alex", "Sam", "Jordan"],
+      fx: {
+        from: "USD",
+        to: "USD",
+        rate: 1,
+        rateDate: "2025-03-14",
+        requestedDate: "2025-03-14",
+        convertedTotal: 90,
+        convertedTax: 0,
+        source: "same-currency",
+      },
+    });
+    const r2 = makeReceipt({
+      id: "R-02",
+      fileHash: "h2",
+      merchant: "Metro",
+      paidBy: "Sam",
+      splitAmong: ["Alex", "Sam", "Jordan"],
+      fx: {
+        from: "USD",
+        to: "USD",
+        rate: 1,
+        rateDate: "2025-03-14",
+        requestedDate: "2025-03-14",
+        convertedTotal: 30,
+        convertedTax: 0,
+        source: "same-currency",
+      },
+    });
+
+    const split = computeSplitSettlement([r1, r2], ["Alex", "Sam", "Jordan"], "USD");
+    expect(split.totalShared).toBe(120);
+    // Fair share = 40 each. Alex paid 90 (+50), Sam paid 30 (-10), Jordan paid 0 (-40).
+    expect(split.transfers).toEqual([
+      { from: "Jordan", to: "Alex", amount: 40 },
+      { from: "Sam", to: "Alex", amount: 10 },
+    ]);
+  });
+
+  it("filters receipts and ensures CSV TOTAL row matches included receipts sum", () => {
+    const r1 = makeReceipt({ id: "R-01", category: "Travel", date: "2025-03-10" });
+    const r2 = makeReceipt({
+      id: "R-02",
+      fileHash: "h2",
+      category: "Meals",
+      date: "2025-03-14",
+      fx: {
+        from: "USD",
+        to: "USD",
+        rate: 1,
+        rateDate: "2025-03-14",
+        requestedDate: "2025-03-14",
+        convertedTotal: 25.5,
+        convertedTax: 2.5,
+        source: "same-currency",
+      },
+    });
+    const r3Excluded = makeReceipt({ id: "R-03", excluded: true });
+
+    const travelMarch = filterReceipts([r1, r2, r3Excluded], {
+      category: "Travel",
+      month: "March",
+    });
+    expect(travelMarch.map((r) => r.id)).toEqual(["R-01"]);
+
+    const summary = computeReportSummary([r1, r2, r3Excluded], "USD");
+    expect(summary.totalConverted).toBe(40.5);
+
+    const csv = generateCsvReport([r1, r2, r3Excluded], summary);
+    const lines = csv.split("\r\n");
+    const totalRow = lines[lines.length - 1];
+    expect(totalRow).toContain("TOTAL");
+    expect(totalRow).toContain(",40.5,");
+  });
+});
