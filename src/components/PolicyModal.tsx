@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect } from "react";
 import { KeyRound, X } from "lucide-react";
 import type { SpendingPolicy } from "@/lib/types";
 
@@ -13,6 +14,12 @@ interface PolicyModalProps {
   onClose: () => void;
 }
 
+function parseNonNegative(raw: string): number | null {
+  if (raw === "") return null;
+  const n = Number(raw);
+  return Number.isFinite(n) && n >= 0 ? n : null;
+}
+
 export function PolicyModal({
   open,
   targetCurrency,
@@ -22,11 +29,29 @@ export function PolicyModal({
   onChangeByokKey,
   onClose,
 }: PolicyModalProps) {
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open, onClose]);
+
   if (!open) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-[#171614]/35 p-0 sm:items-center sm:p-4">
-      <div className="animate-sheet-in w-full max-w-md rounded-t-2xl border border-[rgba(23,22,20,0.12)] bg-white shadow-[0_12px_32px_rgba(23,22,20,0.12)] sm:rounded-2xl">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Spending policy and API key"
+      onClick={onClose}
+      className="fixed inset-0 z-[60] flex items-end justify-center bg-[#171614]/35 p-0 sm:items-center sm:p-4"
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="animate-sheet-in w-full max-w-md rounded-t-2xl border border-[rgba(23,22,20,0.12)] bg-white shadow-[0_12px_32px_rgba(23,22,20,0.12)] sm:rounded-2xl"
+      >
         <div className="flex items-center justify-between border-b border-[rgba(23,22,20,0.08)] px-5 py-4">
           <h2 className="text-[15px] font-medium text-[#171614]">
             Spending policy and API key
@@ -41,7 +66,7 @@ export function PolicyModal({
           </button>
         </div>
 
-        <div className="max-h-[75vh] space-y-4 overflow-y-auto p-5 text-[13px]">
+        <div className="max-h-[75dvh] space-y-4 overflow-y-auto p-5 text-[13px]">
           <label className="flex items-center justify-between gap-4 rounded-lg border border-[rgba(23,22,20,0.08)] bg-[#FAF9F6] px-3.5 py-3">
             <div>
               <div className="font-medium text-[#171614]">
@@ -68,14 +93,14 @@ export function PolicyModal({
               </label>
               <input
                 type="number"
+                min="0"
                 step="any"
                 value={policy.maxMealAmount ?? ""}
                 placeholder="No limit"
                 onChange={(e) =>
                   onChangePolicy({
                     ...policy,
-                    maxMealAmount:
-                      e.target.value === "" ? null : Number(e.target.value),
+                    maxMealAmount: parseNonNegative(e.target.value),
                   })
                 }
                 className="h-10 w-full rounded-lg border border-[rgba(23,22,20,0.14)] px-3 font-mono text-[13px] text-[#171614] focus:border-[#1B49C8] focus:outline-none sm:h-9"
@@ -88,14 +113,14 @@ export function PolicyModal({
               </label>
               <input
                 type="number"
+                min="0"
                 step="any"
                 value={policy.maxReceiptAmount ?? ""}
                 placeholder="No limit"
                 onChange={(e) =>
                   onChangePolicy({
                     ...policy,
-                    maxReceiptAmount:
-                      e.target.value === "" ? null : Number(e.target.value),
+                    maxReceiptAmount: parseNonNegative(e.target.value),
                   })
                 }
                 className="h-10 w-full rounded-lg border border-[rgba(23,22,20,0.14)] px-3 font-mono text-[13px] text-[#171614] focus:border-[#1B49C8] focus:outline-none sm:h-9"
@@ -128,14 +153,14 @@ export function PolicyModal({
             </label>
             <input
               type="number"
+              min="0"
               step="any"
               value={policy.requireTaxAbove ?? ""}
               placeholder="Optional"
               onChange={(e) =>
                 onChangePolicy({
                   ...policy,
-                  requireTaxAbove:
-                    e.target.value === "" ? null : Number(e.target.value),
+                  requireTaxAbove: parseNonNegative(e.target.value),
                 })
               }
               className="h-10 w-full rounded-lg border border-[rgba(23,22,20,0.14)] px-3 font-mono text-[13px] text-[#171614] focus:border-[#1B49C8] focus:outline-none sm:h-9"
@@ -160,7 +185,7 @@ export function PolicyModal({
           </div>
         </div>
 
-        <div className="flex justify-end border-t border-[rgba(23,22,20,0.08)] px-5 py-3">
+        <div className="flex justify-end border-t border-[rgba(23,22,20,0.08)] px-5 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
           <button
             type="button"
             onClick={onClose}

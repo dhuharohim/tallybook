@@ -11,6 +11,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
+import { computeExpectedLineTotal } from "@/lib/audit";
 import { formatMoney } from "@/lib/fx";
 import { formatFlagLabel } from "@/lib/labels";
 import {
@@ -105,6 +106,7 @@ export function ReceiptInspector({
   }
 
   const isEdited = (key: string) => receipt.userEditedFields.includes(key);
+  const lineMath = computeExpectedLineTotal(receipt);
   const lineSum = receipt.lineItems.reduce(
     (s, item) => s + (typeof item.amount === "number" ? item.amount : 0),
     0
@@ -154,6 +156,12 @@ export function ReceiptInspector({
       />
     </div>
   );
+
+  const validFx =
+    receipt.fx &&
+    receipt.fx.to.toUpperCase() === targetCurrency.toUpperCase()
+      ? receipt.fx
+      : null;
 
   return (
     <div className="overflow-hidden rounded-xl border border-[rgba(23,22,20,0.1)] bg-white shadow-[0_1px_2px_rgba(23,22,20,0.05)]">
@@ -208,7 +216,7 @@ export function ReceiptInspector({
         </div>
       </div>
 
-      {/* Physical Receipt Preview (Moment #1) */}
+      {/* Physical Receipt Preview */}
       <div className="border-b border-[rgba(23,22,20,0.08)] bg-[#EFECE6] p-3">
         <div
           className={`overflow-auto rounded-lg border border-[rgba(23,22,20,0.1)] bg-white ${
@@ -278,28 +286,20 @@ export function ReceiptInspector({
                         Exclude duplicate
                       </button>
                     )}
-                  {flag.code === "TOTAL_MISMATCH" && lineSum > 0 && (
+                  {flag.code === "TOTAL_MISMATCH" && lineMath && lineMath.expected > 0 && (
                     <button
                       type="button"
-                      onClick={() => {
-                        const fixedTotal =
-                          receipt.tax !== null
-                            ? Math.round((lineSum + receipt.tax) * 100) / 100
-                            : Math.round(lineSum * 100) / 100;
+                      onClick={() =>
                         onUpdateField(
                           receipt.id,
-                          { total: fixedTotal },
+                          { total: lineMath.expected },
                           "total",
                           true
-                        );
-                      }}
+                        )
+                      }
                       className="h-7 rounded-md bg-[#171614] px-2.5 text-[12px] font-medium text-white transition-colors duration-150 hover:bg-[#2E2C28]"
                     >
-                      Use line sum{" "}
-                      {formatMoney(
-                        receipt.tax !== null ? lineSum + receipt.tax : lineSum,
-                        receipt.currency
-                      )}
+                      Use line sum {formatMoney(lineMath.expected, receipt.currency)}
                     </button>
                   )}
                 </div>
@@ -325,7 +325,7 @@ export function ReceiptInspector({
                 false
               )
             }
-            className="h-10 w-full rounded-lg border border-[rgba(23,22,20,0.14)] bg-white px-3 text-[13px] text-[#171614] transition-colors duration-150 focus:border-[#1B49C8] focus:outline-none sm:h-9"
+            className="h-10 w-full rounded-lg border border-[rgba(23,22,20,0.14)] bg-white px-3 text-[16px] text-[#171614] transition-colors duration-150 focus:border-[#1B49C8] focus:outline-none sm:h-9 sm:text-[13px]"
           />
         </div>
 
@@ -404,14 +404,17 @@ export function ReceiptInspector({
               maxLength={3}
               value={receipt.currency ?? ""}
               placeholder="USD"
-              onChange={(e) =>
+              onChange={(e) => {
+                const code = e.target.value
+                  .replace(/[^A-Za-z]/g, "")
+                  .toUpperCase();
                 onUpdateField(
                   receipt.id,
-                  { currency: e.target.value.toUpperCase() || null },
+                  { currency: code || null },
                   "currency",
-                  true
-                )
-              }
+                  code.length === 3
+                );
+              }}
               className="h-10 w-full rounded-lg border border-[rgba(23,22,20,0.14)] bg-white px-2.5 font-mono text-[13px] uppercase text-[#171614] transition-colors duration-150 focus:border-[#1B49C8] focus:outline-none sm:h-9"
             />
           </div>
@@ -450,20 +453,20 @@ export function ReceiptInspector({
               />
             )}
           </div>
-          {receipt.fx ? (
+          {validFx ? (
             <div className="mt-1 flex flex-wrap items-baseline justify-between gap-2">
               <span className="font-mono text-[18px] font-medium tabular-nums text-[#171614]">
-                {formatMoney(receipt.fx.convertedTotal, targetCurrency)}
+                {formatMoney(validFx.convertedTotal, targetCurrency)}
               </span>
               <span className="font-mono text-[11px] tabular-nums text-[#78716C]">
-                1 {receipt.fx.from} = {receipt.fx.rate.toFixed(5)}{" "}
-                {receipt.fx.to} ({receipt.fx.rateDate}, {receipt.fx.source})
+                1 {validFx.from} = {validFx.rate.toFixed(5)} {validFx.to} (
+                {validFx.rateDate}, {validFx.source})
               </span>
             </div>
           ) : (
             <p className="mt-1 text-[12px] text-[#78716C]">
               {receipt.fxError ||
-                "Enter total and currency to fetch historical rate"}
+                "Enter total and 3-letter currency to fetch historical rate"}
             </p>
           )}
         </div>
@@ -529,12 +532,14 @@ export function ReceiptInspector({
                     type="number"
                     step="any"
                     value={item.amount ?? ""}
-                    onChange={(e) =>
+                    onChange={(e) => {
+                      const num =
+                        e.target.value === "" ? null : Number(e.target.value);
                       handleLineItemChange(idx, {
                         amount:
-                          e.target.value === "" ? null : Number(e.target.value),
-                      })
-                    }
+                          num !== null && Number.isFinite(num) ? num : null,
+                      });
+                    }}
                     className="h-9 w-24 rounded-lg border border-[rgba(23,22,20,0.12)] px-2.5 text-right font-mono text-[12px] tabular-nums text-[#171614] focus:border-[#1B49C8] focus:outline-none"
                   />
                   <button

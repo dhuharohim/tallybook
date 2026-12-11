@@ -17,6 +17,13 @@ interface SpendingChartsProps {
   summary: ReportSummary;
 }
 
+function formatCompactTick(val: number): string {
+  const abs = Math.abs(val);
+  if (abs >= 1_000_000) return `${(val / 1_000_000).toFixed(1)}M`;
+  if (abs >= 1_000) return `${(val / 1_000).toFixed(0)}k`;
+  return String(val);
+}
+
 export function SpendingCharts({ summary }: SpendingChartsProps) {
   const currency = summary.targetCurrency;
 
@@ -33,12 +40,11 @@ export function SpendingCharts({ summary }: SpendingChartsProps) {
     );
   }
 
-  // Highlight only the peak spending week with the brand accent; keep other weeks neutral
   const peakAmount = Math.max(...summary.weekly.map((w) => w.amount), 0);
 
   return (
     <div className="grid gap-4 lg:grid-cols-12">
-      {/* Primary wide chart (Moment #2 — 2/3 width, 300px tall) */}
+      {/* Primary wide chart */}
       <div className="rounded-xl border border-[rgba(23,22,20,0.09)] bg-white p-5 shadow-[0_1px_2px_rgba(23,22,20,0.04)] lg:col-span-7">
         <div className="mb-4 flex items-baseline justify-between gap-2">
           <div>
@@ -58,7 +64,7 @@ export function SpendingCharts({ summary }: SpendingChartsProps) {
           <ResponsiveContainer width="100%" height="100%">
             <BarChart
               data={summary.weekly}
-              margin={{ top: 8, right: 8, left: 0, bottom: 4 }}
+              margin={{ top: 8, right: 8, left: 4, bottom: 4 }}
             >
               <CartesianGrid
                 strokeDasharray="3 3"
@@ -76,7 +82,8 @@ export function SpendingCharts({ summary }: SpendingChartsProps) {
                 tickLine={false}
               />
               <YAxis
-                width={52}
+                width={56}
+                tickFormatter={formatCompactTick}
                 tick={{
                   fontSize: 12,
                   fill: "#78716C",
@@ -116,7 +123,7 @@ export function SpendingCharts({ summary }: SpendingChartsProps) {
         </div>
       </div>
 
-      {/* Asymmetric narrower companion: ranked category list with thin share bars */}
+      {/* Asymmetric ranked category breakdown */}
       <div className="rounded-xl border border-[rgba(23,22,20,0.09)] bg-white p-5 shadow-[0_1px_2px_rgba(23,22,20,0.04)] lg:col-span-5">
         <div className="mb-4">
           <h3 className="text-[15px] font-medium text-[#171614]">
@@ -148,7 +155,7 @@ export function SpendingCharts({ summary }: SpendingChartsProps) {
                 <div
                   className="h-full rounded-full"
                   style={{
-                    width: `${Math.max(2, c.sharePct)}%`,
+                    width: `${Math.min(100, Math.max(2, c.sharePct))}%`,
                     backgroundColor: idx === 0 ? "#1B49C8" : "#57534E",
                   }}
                 />

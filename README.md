@@ -27,7 +27,7 @@ Freelancers billing international clients, student treasurers reporting event bu
    - `EXACT_DUPLICATE` & `LIKELY_DUPLICATE` — catches repeated uploads by SHA-256 file hash and fuzzy merchant/date/amount matching.
    - `POLICY_VIOLATION` — checks configurable spending rules (meal limit, single-receipt limit, multilingual alcohol keyword blocking, optional tax requirement).
 5. **Human-in-the-Loop Inspector:** Click any row to view the original receipt side-by-side with per-field confidence scores, edit any field inline, and watch historical FX conversion, flags, totals, charts, and splits recalculate immediately.
-6. **Source-Linked Spending Q&A:** Ask natural-language questions (*"How much did we spend on Meals in March?"*, *"Which receipts have flags?"*, *"Who owes whom?"*). The assistant calls deterministic ledger query tools (`query_receipts`, `get_spending_summary`, `get_split_settlement`) and attaches clickable receipt citations (`R-01`, `R-03`, …) that open the exact source receipt.
+6. **Floating Source-Linked Spending Analyst:** Open the floating **Ask AI** drawer from any tab to ask natural-language questions (*"How much did we spend on Meals in March?"*, *"Which receipts have flags?"*, *"Who owes whom?"*). The assistant streams thinking traces, live deterministic tool calls (`query_receipts`, `get_spending_summary`, `get_split_settlement`), and clickable receipt citations (`R-01`, `R-03`, …) that open the exact source receipt side-by-side.
 7. **Charts, Cost Splitting, and CSV / PDF Export:** Interactive category and weekly spending charts, minimum-transfer *who-owes-whom* cost splitting, and downloadable CSV + formatted PDF reports whose totals reconcile to the cent.
 
 ---
@@ -45,7 +45,7 @@ Freelancers billing international clients, student treasurers reporting event bu
 
 ## Sample Receipts Pack (Testing All 6 Judge Checks)
 
-All test receipts in [`public/samples/`](public/samples/) are **100% synthetic** (generated via [`scripts/generate-samples.mjs`](scripts/generate-samples.mjs); no real personal receipts). You can upload them manually or click **Load sample pack (6)** in the app:
+All test receipts in [`public/samples/`](public/samples/) are **100% synthetic** (generated via [`scripts/generate-samples.mjs`](scripts/generate-samples.mjs); no real personal receipts). You can upload them manually or click **Load 6 samples** in the app:
 
 | File | Language / Currency | What It Tests |
 | --- | --- | --- |

@@ -16,7 +16,11 @@ import {
 } from "lucide-react";
 import { computeReportSummary } from "@/lib/analytics";
 import { auditAllReceipts } from "@/lib/audit";
-import { prepareReceiptFile, runTesseractFallback } from "@/lib/client-files";
+import {
+  makeCompactThumbnail,
+  prepareReceiptFile,
+  runTesseractFallback,
+} from "@/lib/client-files";
 import { downloadPdfReport, generateCsvReport } from "@/lib/export";
 import { formatMoney } from "@/lib/fx";
 import { computeSplitSettlement } from "@/lib/split";
@@ -35,17 +39,25 @@ import { SpendingCharts } from "./SpendingCharts";
 import { SpendingQaPanel } from "./SpendingQaPanel";
 import { SplitCostsPanel } from "./SplitCostsPanel";
 
-type ActiveTab = "ledger" | "qa" | "charts" | "split";
+type ActiveTab = "ledger" | "charts" | "split";
 
 interface SampleManifestEntry {
   fileName: string;
   url: string;
   mimeType: string;
-  label: string;
   defaultPayer?: string;
 }
 
 const STORAGE_KEY = "tallybook_state_v1";
+
+function computeNextReceiptNumber(list: ReceiptRecord[]): number {
+  let maxNum = 0;
+  for (const r of list) {
+    const n = Number(r.id.replace(/\D/g, ""));
+    if (Number.isFinite(n) && n > maxNum) maxNum = n;
+  }
+  return maxNum + 1;
+}
 
 export function TallybookApp() {
   const [receipts, setReceipts] = useState<ReceiptRecord[]>([]);
@@ -55,6 +67,8 @@ export function TallybookApp() {
   const [members, setMembers] = useState<string[]>(["Alex", "Sam", "Jordan"]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [mobileInspectorOpen, setMobileInspectorOpen] = useState(false);
+  const [qaOpen, setQaOpen] = useState(false);
+  const [qaStreaming, setQaStreaming] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [activeTab, setActiveTab] = useState<ActiveTab>("ledger");
   const [jobs, setJobs] = useState<ProcessingJob[]>([]);
@@ -64,70 +78,164 @@ export function TallybookApp() {
   const [banner, setBanner] = useState<string | null>(null);
 
   const counterRef = useRef(1);
-  const fxTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const hasHydratedRef = useRef(false);
+  const receiptsRef = useRef<ReceiptRecord[]>([]);
+  const targetCurrencyRef = useRef<string>("USD");
+  const fxTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(
+    new Map()
+  );
+  const fxSeqRef = useRef(0);
+  const fxAbortRef = useRef<AbortController | null>(null);
+  const thumbnailsRef = useRef<Map<string, string>>(new Map());
 
+  useEffect(() => {
+    receiptsRef.current = receipts;
+  }, [receipts]);
+
+  useEffect(() => {
+    targetCurrencyRef.current = targetCurrency;
+  }, [targetCurrency]);
+
+  // Clean up pending FX timers / AbortController on unmount
+  useEffect(() => {
+    const timers = fxTimersRef.current;
+    return () => {
+      for (const t of timers.values()) clearTimeout(t);
+      timers.clear();
+      fxAbortRef.current?.abort();
+    };
+  }, []);
+
+  // Hydrate saved workspace from localStorage
   useEffect(() => {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
-      if (!raw) return;
-      const saved = JSON.parse(raw) as {
-        receipts?: ReceiptRecord[];
-        targetCurrency?: string;
-        policy?: SpendingPolicy;
-        members?: string[];
-      };
-      const restoredCurrency = saved.targetCurrency || "USD";
-      let restoredPolicy = saved.policy || defaultPolicyForCurrency(restoredCurrency);
-      if (
-        restoredCurrency !== "USD" &&
-        restoredPolicy.maxMealAmount === DEFAULT_POLICY.maxMealAmount &&
-        restoredPolicy.maxReceiptAmount === DEFAULT_POLICY.maxReceiptAmount
-      ) {
-        const scaled = defaultPolicyForCurrency(restoredCurrency);
-        restoredPolicy = {
-          ...restoredPolicy,
-          maxMealAmount: scaled.maxMealAmount,
-          maxReceiptAmount: scaled.maxReceiptAmount,
+      if (raw) {
+        const saved = JSON.parse(raw) as {
+          receipts?: ReceiptRecord[];
+          targetCurrency?: string;
+          policy?: SpendingPolicy;
+          policyCustomized?: boolean;
+          members?: string[];
         };
-      }
-      if (saved.targetCurrency) setTargetCurrency(saved.targetCurrency);
-      setPolicy(restoredPolicy);
-      if (saved.members && saved.members.length > 0) setMembers(saved.members);
-      if (saved.receipts && saved.receipts.length > 0) {
-        const audited = auditAllReceipts(
-          saved.receipts,
-          restoredPolicy,
-          restoredCurrency
-        );
-        setReceipts(audited);
-        setSelectedId(audited[0].id);
-        counterRef.current = audited.length + 1;
+        const restoredCurrency = saved.targetCurrency || "USD";
+        const isCustom = Boolean(saved.policyCustomized);
+        let restoredPolicy =
+          saved.policy || defaultPolicyForCurrency(restoredCurrency);
+        if (
+          !isCustom &&
+          restoredCurrency !== "USD" &&
+          restoredPolicy.maxMealAmount === DEFAULT_POLICY.maxMealAmount &&
+          restoredPolicy.maxReceiptAmount === DEFAULT_POLICY.maxReceiptAmount
+        ) {
+          const scaled = defaultPolicyForCurrency(restoredCurrency);
+          restoredPolicy = {
+            ...restoredPolicy,
+            maxMealAmount: scaled.maxMealAmount,
+            maxReceiptAmount: scaled.maxReceiptAmount,
+          };
+        }
+        setTargetCurrency(restoredCurrency);
+        targetCurrencyRef.current = restoredCurrency;
+        setPolicy(restoredPolicy);
+        setPolicyCustomized(isCustom);
+        if (saved.members && saved.members.length > 0) setMembers(saved.members);
+        if (saved.receipts && saved.receipts.length > 0) {
+          setReceipts(saved.receipts);
+          receiptsRef.current = saved.receipts;
+          setSelectedId(saved.receipts[0].id);
+          counterRef.current = computeNextReceiptNumber(saved.receipts);
+        }
       }
     } catch {
       // Ignore corrupt storage
+    } finally {
+      hasHydratedRef.current = true;
     }
   }, []);
 
+  // Persist lean workspace (compact thumbnails only) so localStorage stays well under 5MB
   useEffect(() => {
-    try {
-      localStorage.setItem(
-        STORAGE_KEY,
-        JSON.stringify({ receipts, targetCurrency, policy, members })
-      );
-    } catch {
-      // Ignore storage quota errors
-    }
-  }, [receipts, targetCurrency, policy, members]);
+    if (!hasHydratedRef.current) return;
+    let cancelled = false;
 
-  // Lock background scroll when mobile inspector sheet is open
+    const persist = async () => {
+      const leanReceipts = await Promise.all(
+        receipts.map(async (r) => {
+          let thumb = thumbnailsRef.current.get(r.fileHash);
+          if (thumb === undefined) {
+            thumb = await makeCompactThumbnail(r.previewDataUrl);
+            if (r.fileHash) thumbnailsRef.current.set(r.fileHash, thumb);
+          }
+          return { ...r, previewDataUrl: thumb };
+        })
+      );
+      if (cancelled) return;
+      try {
+        localStorage.setItem(
+          STORAGE_KEY,
+          JSON.stringify({
+            receipts: leanReceipts,
+            targetCurrency,
+            policy,
+            policyCustomized,
+            members,
+          })
+        );
+      } catch {
+        // Fallback: persist structured ledger without thumbnails if storage is tight
+        try {
+          localStorage.setItem(
+            STORAGE_KEY,
+            JSON.stringify({
+              receipts: leanReceipts.map((r) => ({ ...r, previewDataUrl: "" })),
+              targetCurrency,
+              policy,
+              policyCustomized,
+              members,
+            })
+          );
+        } catch {
+          // Ignore quota errors
+        }
+      }
+    };
+
+    const timer = setTimeout(persist, 250);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [receipts, targetCurrency, policy, policyCustomized, members]);
+
+  // Centralized body scroll lock for mobile overlays & modal
   useEffect(() => {
-    if (!mobileInspectorOpen) return;
+    const anyOverlay = mobileInspectorOpen || policyOpen || qaOpen;
+    if (!anyOverlay) return;
     const prev = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
+    if (
+      policyOpen ||
+      mobileInspectorOpen ||
+      (qaOpen && typeof window !== "undefined" && window.innerWidth < 1024)
+    ) {
+      document.body.style.overflow = "hidden";
+    }
     return () => {
       document.body.style.overflow = prev;
     };
-  }, [mobileInspectorOpen]);
+  }, [mobileInspectorOpen, policyOpen, qaOpen]);
+
+  // Close Q&A drawer on Escape key
+  useEffect(() => {
+    if (!qaOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !policyOpen && !mobileInspectorOpen) {
+        setQaOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [qaOpen, policyOpen, mobileInspectorOpen]);
 
   const auditedReceipts = useMemo(
     () => auditAllReceipts(receipts, policy, targetCurrency),
@@ -164,25 +272,65 @@ export function TallybookApp() {
   };
 
   const refreshFxForItems = useCallback(
-    async (items: ReceiptRecord[], nextCurrency: string) => {
+    async (
+      items: ReceiptRecord[],
+      nextCurrency: string,
+      isFullCurrencySwitch = false
+    ) => {
       if (items.length === 0) return;
+
+      const reqId = ++fxSeqRef.current;
+      if (isFullCurrencySwitch) {
+        fxAbortRef.current?.abort();
+      }
+      const controller = new AbortController();
+      if (isFullCurrencySwitch) {
+        fxAbortRef.current = controller;
+      }
+
       setIsRefreshingFx(true);
       try {
+        const validItems = items.map((r) => ({
+          id: r.id,
+          total: r.total,
+          tax: r.tax,
+          from:
+            r.currency && /^[A-Za-z]{3}$/.test(r.currency) ? r.currency : null,
+          date: r.date,
+        }));
+
         const res = await fetch("/api/fx", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
+          signal: controller.signal,
           body: JSON.stringify({
             targetCurrency: nextCurrency,
-            items: items.map((r) => ({
-              id: r.id,
-              total: r.total,
-              tax: r.tax,
-              from: r.currency,
-              date: r.date,
-            })),
+            items: validItems,
           }),
         });
-        if (!res.ok) return;
+
+        // Ignore stale responses if a newer currency switch happened
+        if (isFullCurrencySwitch && reqId !== fxSeqRef.current) return;
+
+        if (!res.ok) {
+          const itemIds = new Set(items.map((r) => r.id));
+          setReceipts((prev) =>
+            prev.map((r) =>
+              itemIds.has(r.id)
+                ? {
+                    ...r,
+                    fx: null,
+                    fxError: `Could not refresh ${nextCurrency} exchange rate`,
+                  }
+                : r
+            )
+          );
+          setBanner(
+            `Exchange rate service returned HTTP ${res.status}. Stale conversions were cleared.`
+          );
+          return;
+        }
+
         const data = (await res.json()) as {
           results: Record<
             string,
@@ -196,8 +344,20 @@ export function TallybookApp() {
             return { ...r, fx: updated.fx, fxError: updated.fxError };
           })
         );
+      } catch (err) {
+        if ((err as Error)?.name === "AbortError") return;
+        const itemIds = new Set(items.map((r) => r.id));
+        setReceipts((prev) =>
+          prev.map((r) =>
+            itemIds.has(r.id)
+              ? { ...r, fx: null, fxError: "Network error fetching FX rate" }
+              : r
+          )
+        );
       } finally {
-        setIsRefreshingFx(false);
+        if (!isFullCurrencySwitch || reqId === fxSeqRef.current) {
+          setIsRefreshingFx(false);
+        }
       }
     },
     []
@@ -205,6 +365,7 @@ export function TallybookApp() {
 
   const handleCurrencyChange = async (nextCurrency: string) => {
     setTargetCurrency(nextCurrency);
+    targetCurrencyRef.current = nextCurrency;
     if (!policyCustomized) {
       const scaled = defaultPolicyForCurrency(nextCurrency);
       setPolicy((prev) => ({
@@ -213,7 +374,7 @@ export function TallybookApp() {
         maxReceiptAmount: scaled.maxReceiptAmount,
       }));
     }
-    await refreshFxForItems(receipts, nextCurrency);
+    await refreshFxForItems(receiptsRef.current, nextCurrency, true);
   };
 
   const processBatch = useCallback(
@@ -242,6 +403,9 @@ export function TallybookApp() {
         try {
           updateJob(jobId, { stage: "preparing" });
           const prepared = await prepareReceiptFile(file);
+          thumbnailsRef.current.set(prepared.fileHash, prepared.thumbnailDataUrl);
+
+          const activeCurrency = targetCurrencyRef.current;
 
           updateJob(jobId, { stage: "extracting" });
           const headers: Record<string, string> = {
@@ -250,10 +414,9 @@ export function TallybookApp() {
           if (byokKey.trim()) headers["x-openrouter-key"] = byokKey.trim();
 
           let extraction;
-          let fx = null;
+          let fx: ReceiptRecord["fx"] = null;
           let fxError: string | null = null;
           let modelUsed = "";
-          let method: ReceiptRecord["extractionMethod"] = "openrouter-vision";
 
           const res = await fetch("/api/extract", {
             method: "POST",
@@ -261,7 +424,7 @@ export function TallybookApp() {
             body: JSON.stringify({
               imageDataUrl: prepared.imageDataUrl,
               fileName: prepared.fileName,
-              targetCurrency,
+              targetCurrency: activeCurrency,
               ocrTextHint: prepared.textHint,
             }),
           });
@@ -277,9 +440,13 @@ export function TallybookApp() {
               stage: "extracting",
               detail: "OCR fallback",
             });
-            extraction = await runTesseractFallback(prepared.imageDataUrl);
-            modelUsed = "tesseract.js (browser fallback)";
-            method = "tesseract-fallback";
+            extraction = await runTesseractFallback(
+              prepared.imageDataUrl,
+              prepared.textHint
+            );
+            modelUsed = prepared.textHint
+              ? "pdf-text (local fallback)"
+              : "tesseract.js (browser fallback)";
 
             if (extraction.total !== null && extraction.currency) {
               updateJob(jobId, { stage: "converting" });
@@ -287,7 +454,7 @@ export function TallybookApp() {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({
-                  targetCurrency,
+                  targetCurrency: targetCurrencyRef.current,
                   items: [
                     {
                       id: "single",
@@ -321,7 +488,6 @@ export function TallybookApp() {
             previewDataUrl: prepared.imageDataUrl,
             sourceLanguage: extraction.sourceLanguage ?? null,
             extractionModel: modelUsed,
-            extractionMethod: method,
             isReadable: extraction.isReadable,
             readabilityScore: extraction.readabilityScore,
             readabilityNote: extraction.readabilityNote ?? null,
@@ -346,6 +512,18 @@ export function TallybookApp() {
 
           setReceipts((prev) => [...prev, record]);
           setSelectedId((prev) => prev ?? receiptId);
+
+          // If user switched report currency while this receipt was extracting, refresh FX immediately
+          if (
+            record.total !== null &&
+            record.currency &&
+            record.fx &&
+            record.fx.to.toUpperCase() !==
+              targetCurrencyRef.current.toUpperCase()
+          ) {
+            refreshFxForItems([record], targetCurrencyRef.current, false);
+          }
+
           updateJob(jobId, {
             stage: "done",
             detail: extraction.isReadable
@@ -355,7 +533,7 @@ export function TallybookApp() {
         } catch (err) {
           updateJob(jobId, {
             stage: "error",
-            detail: err instanceof Error ? err.message.slice(0, 40) : "Error",
+            detail: err instanceof Error ? err.message.slice(0, 42) : "Error",
           });
         }
       };
@@ -381,7 +559,7 @@ export function TallybookApp() {
         setJobs((prev) => prev.filter((j) => j.stage !== "done"));
       }, 4500);
     },
-    [byokKey, members, targetCurrency]
+    [byokKey, members, refreshFxForItems]
   );
 
   const handleLoadSamples = async () => {
@@ -392,6 +570,9 @@ export function TallybookApp() {
       const loadedFiles = await Promise.all(
         manifest.map(async (entry) => {
           const fileRes = await fetch(entry.url);
+          if (!fileRes.ok) {
+            throw new Error(`Failed to fetch sample ${entry.fileName}`);
+          }
           const blob = await fileRes.blob();
           return {
             file: new File([blob], entry.fileName, { type: entry.mimeType }),
@@ -432,30 +613,31 @@ export function TallybookApp() {
     editedField?: string,
     needsFxRefresh?: boolean
   ) => {
-    let updatedTarget: ReceiptRecord | null = null;
     setReceipts((prev) =>
       prev.map((r) => {
         if (r.id !== receiptId) return r;
         const nextEdited = editedField
           ? Array.from(new Set([...r.userEditedFields, editedField]))
           : r.userEditedFields;
-        const next: ReceiptRecord = {
+        return {
           ...r,
           ...patch,
           userEditedFields: nextEdited,
         };
-        updatedTarget = next;
-        return next;
       })
     );
 
     if (needsFxRefresh) {
-      if (fxTimerRef.current) clearTimeout(fxTimerRef.current);
-      fxTimerRef.current = setTimeout(() => {
-        if (updatedTarget) {
-          refreshFxForItems([updatedTarget], targetCurrency);
+      const existing = fxTimersRef.current.get(receiptId);
+      if (existing) clearTimeout(existing);
+      const timer = setTimeout(() => {
+        fxTimersRef.current.delete(receiptId);
+        const latest = receiptsRef.current.find((r) => r.id === receiptId);
+        if (latest) {
+          refreshFxForItems([latest], targetCurrencyRef.current, false);
         }
       }, 350);
+      fxTimersRef.current.set(receiptId, timer);
     }
   };
 
@@ -486,8 +668,12 @@ export function TallybookApp() {
   };
 
   const handleExportPdf = async () => {
-    await downloadPdfReport(auditedReceipts, summary, split);
-    setMobileMenuOpen(false);
+    try {
+      await downloadPdfReport(auditedReceipts, summary, split);
+      setMobileMenuOpen(false);
+    } catch {
+      setBanner("Could not generate PDF report. Please try Export CSV instead.");
+    }
   };
 
   const handleClearAll = () => {
@@ -497,15 +683,17 @@ export function TallybookApp() {
     setMobileMenuOpen(false);
     setBanner(null);
     counterRef.current = 1;
+    thumbnailsRef.current.clear();
     localStorage.removeItem(STORAGE_KEY);
   };
+
+  const hideFab = qaOpen || mobileInspectorOpen || policyOpen;
 
   return (
     <div className="min-h-screen bg-[#F6F5F2]">
       {/* Quiet 60px Top Navigation Bar */}
       <header className="sticky top-0 z-30 border-b border-[rgba(23,22,20,0.09)] bg-white/95 backdrop-blur-xs">
         <div className="mx-auto flex h-[60px] max-w-[1440px] items-center justify-between gap-3 px-4 sm:px-6">
-          {/* Flat wordmark + simple mark */}
           <div className="flex items-center gap-2.5">
             <span
               aria-hidden="true"
@@ -550,7 +738,7 @@ export function TallybookApp() {
                 className="h-4 w-4 text-[#57534E]"
                 strokeWidth={1.5}
               />
-              Policy
+              Policy &amp; Key
               {policy.enabled && summary.policyViolationCount > 0 && (
                 <span className="font-mono text-[12px] tabular-nums text-[#B45309]">
                   {summary.policyViolationCount}
@@ -648,7 +836,7 @@ export function TallybookApp() {
                   className="h-4 w-4 text-[#57534E]"
                   strokeWidth={1.5}
                 />
-                Policy
+                Policy &amp; Key
                 {policy.enabled && summary.policyViolationCount > 0 && (
                   <span className="font-mono text-[12px] text-[#B45309]">
                     {summary.policyViolationCount}
@@ -693,7 +881,7 @@ export function TallybookApp() {
         )}
       </header>
 
-      <main className="mx-auto max-w-[1440px] space-y-5 px-4 py-5 sm:px-6 sm:py-6">
+      <main className="mx-auto max-w-[1440px] space-y-5 px-4 pt-5 pb-24 sm:px-6 sm:pt-6">
         {banner && (
           <div className="flex items-center justify-between gap-3 rounded-lg border border-[#1B49C8]/25 bg-white px-4 py-3 text-[13px] text-[#171614]">
             <span>{banner}</span>
@@ -719,7 +907,7 @@ export function TallybookApp() {
           jobs={jobs}
         />
 
-        {/* Balanced 4-Stat Ledger Strip (2x2 on mobile, 4-across on desktop, numbers only) */}
+        {/* Balanced 4-Stat Ledger Strip */}
         <section
           aria-label="Report summary"
           className="grid grid-cols-2 divide-y divide-[rgba(23,22,20,0.08)] rounded-xl border border-[rgba(23,22,20,0.09)] bg-white shadow-[0_1px_2px_rgba(23,22,20,0.04)] lg:grid-cols-4 lg:divide-x lg:divide-y-0"
@@ -742,9 +930,11 @@ export function TallybookApp() {
               {summary.includedCount}
             </div>
             <div className="mt-1.5 text-[12px] text-[#78716C]">
-              {summary.excludedCount > 0
-                ? `${summary.excludedCount} excluded from totals`
-                : `${summary.totalCount} uploaded`}
+              {summary.unconvertedIncludedCount > 0
+                ? `${summary.unconvertedIncludedCount} missing FX`
+                : summary.excludedCount > 0
+                  ? `${summary.excludedCount} excluded from totals`
+                  : `${summary.totalCount} uploaded`}
             </div>
           </div>
 
@@ -782,37 +972,47 @@ export function TallybookApp() {
         {/* Main 2-Column Responsive Split Workbench */}
         <div className="grid items-start gap-5 lg:grid-cols-12">
           <div className="min-w-0 space-y-4 lg:col-span-8">
-            {/* Segmented Tab Bar (scrollable cleanly on small phones) */}
+            {/* Clean 3-Tab Navigation Bar (AI Chat lives in Floating Drawer accessible from every view!) */}
             <nav
               aria-label="Report views"
-              className="no-scrollbar flex items-center gap-1 overflow-x-auto rounded-xl border border-[rgba(23,22,20,0.09)] bg-white p-1.5 shadow-[0_1px_2px_rgba(23,22,20,0.04)]"
+              className="no-scrollbar flex items-center justify-between gap-2 overflow-x-auto rounded-xl border border-[rgba(23,22,20,0.09)] bg-white p-1.5 shadow-[0_1px_2px_rgba(23,22,20,0.04)]"
             >
-              {(
-                [
-                  { id: "ledger", label: "Ledger", icon: FileText },
-                  { id: "qa", label: "Spending Q&A", icon: MessageSquareText },
-                  { id: "charts", label: "Summary charts", icon: BarChart3 },
-                  { id: "split", label: "Split costs", icon: Users },
-                ] as const
-              ).map((tab) => {
-                const Icon = tab.icon;
-                const active = activeTab === tab.id;
-                return (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    onClick={() => setActiveTab(tab.id)}
-                    className={`inline-flex h-9 shrink-0 items-center gap-2 rounded-lg px-3.5 text-[13px] font-medium transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1B49C8] ${
-                      active
-                        ? "bg-[#171614] text-white"
-                        : "text-[#57534E] hover:bg-[#F6F5F2] hover:text-[#171614]"
-                    }`}
-                  >
-                    <Icon className="h-4 w-4" strokeWidth={1.5} />
-                    {tab.label}
-                  </button>
-                );
-              })}
+              <div className="flex items-center gap-1">
+                {(
+                  [
+                    { id: "ledger", label: "Ledger", icon: FileText },
+                    { id: "charts", label: "Summary charts", icon: BarChart3 },
+                    { id: "split", label: "Split costs", icon: Users },
+                  ] as const
+                ).map((tab) => {
+                  const Icon = tab.icon;
+                  const active = activeTab === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => setActiveTab(tab.id)}
+                      className={`inline-flex h-9 shrink-0 items-center gap-2 rounded-lg px-3.5 text-[13px] font-medium transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1B49C8] ${
+                        active
+                          ? "bg-[#171614] text-white"
+                          : "text-[#57534E] hover:bg-[#F6F5F2] hover:text-[#171614]"
+                      }`}
+                    >
+                      <Icon className="h-4 w-4" strokeWidth={1.5} />
+                      {tab.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setQaOpen(true)}
+                className="hidden h-9 shrink-0 items-center gap-1.5 rounded-lg px-3 text-[13px] font-medium text-[#1B49C8] transition-colors duration-150 hover:bg-[#1B49C8]/[0.06] sm:inline-flex"
+              >
+                <MessageSquareText className="h-4 w-4" strokeWidth={1.5} />
+                Ask AI
+              </button>
             </nav>
 
             {activeTab === "ledger" && (
@@ -825,17 +1025,6 @@ export function TallybookApp() {
                 onDelete={handleDeleteReceipt}
               />
             )}
-
-            <div className={activeTab === "qa" ? "block" : "hidden"}>
-              <SpendingQaPanel
-                receipts={auditedReceipts}
-                targetCurrency={targetCurrency}
-                members={members}
-                onSelectReceipt={openReceipt}
-                byokKey={byokKey}
-                isActive={activeTab === "qa"}
-              />
-            </div>
 
             {activeTab === "charts" && <SpendingCharts summary={summary} />}
 
@@ -853,11 +1042,15 @@ export function TallybookApp() {
                   const nextMembers = members.filter((m) => m !== name);
                   setMembers(nextMembers);
                   setReceipts((prev) =>
-                    prev.map((r) => ({
-                      ...r,
-                      paidBy: r.paidBy === name ? nextMembers[0] : r.paidBy,
-                      splitAmong: r.splitAmong.filter((m) => m !== name),
-                    }))
+                    prev.map((r) => {
+                      const nextSplit = r.splitAmong.filter((m) => m !== name);
+                      return {
+                        ...r,
+                        paidBy: r.paidBy === name ? nextMembers[0] : r.paidBy,
+                        splitAmong:
+                          nextSplit.length > 0 ? nextSplit : [...nextMembers],
+                      };
+                    })
                   );
                 }}
                 onUpdateReceiptSplit={(receiptId, patch) =>
@@ -867,7 +1060,7 @@ export function TallybookApp() {
             )}
           </div>
 
-          {/* Desktop Sticky Receipt Inspector */}
+          {/* Desktop Sticky Receipt Inspector (remains visible beside Left-anchored Q&A Drawer!) */}
           <aside className="hidden lg:sticky lg:top-20 lg:col-span-4 lg:block">
             <ReceiptInspector
               receipt={selectedReceipt}
@@ -884,14 +1077,72 @@ export function TallybookApp() {
         </div>
       </main>
 
-      {/* Mobile / Tablet Slide-Over Receipt Inspector Sheet (< lg) */}
+      {/* Floating AI Analyst Button (z-30, hidden while any drawer/modal is open) */}
+      {!hideFab && (
+        <button
+          type="button"
+          onClick={() => setQaOpen(true)}
+          aria-label="Open Spending Analyst AI chat"
+          className="fixed right-4 bottom-5 z-30 inline-flex h-12 items-center gap-2.5 rounded-full bg-[#171614] px-4 text-[13px] font-medium text-white shadow-[0_8px_24px_rgba(23,22,20,0.22)] transition-[background-color,transform] duration-150 hover:bg-[#1B49C8] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1B49C8] active:scale-[0.97] sm:right-6 sm:bottom-6"
+        >
+          <MessageSquareText className="h-4 w-4" strokeWidth={1.5} />
+          <span>Ask AI</span>
+          {qaStreaming && (
+            <span className="h-2 w-2 rounded-full bg-[#60A5FA]" />
+          )}
+        </button>
+      )}
+
+      {/* Always-Mounted Slide-Over AI Analyst Drawer (z-40)
+          Desktop: Left-anchored so right-hand ReceiptInspector stays visible side-by-side when clicking citations!
+          Mobile: Bottom sheet cleanly layered below Mobile ReceiptInspector (z-50). */}
+      <div
+        aria-hidden={!qaOpen}
+        className={`fixed inset-0 z-40 transition-opacity duration-200 ${
+          qaOpen
+            ? "pointer-events-auto opacity-100"
+            : "pointer-events-none invisible opacity-0"
+        }`}
+      >
+        {/* Subtle scrim (click outside to close; on desktop, pointer-events-none over right inspector? Keep simple scrim on mobile, light click-to-close on desktop) */}
+        <div
+          onClick={() => setQaOpen(false)}
+          className="absolute inset-0 bg-[#171614]/30 lg:bg-[#171614]/12"
+        />
+
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Spending analyst chat"
+          className={`absolute bottom-0 left-0 right-0 flex h-[90dvh] flex-col overflow-hidden rounded-t-2xl border border-[rgba(23,22,20,0.12)] bg-white shadow-[0_12px_36px_rgba(23,22,20,0.18)] transition-transform duration-200 ease-out lg:inset-y-0 lg:right-auto lg:h-full lg:w-[440px] lg:rounded-none lg:border-r ${
+            qaOpen
+              ? "translate-y-0 lg:translate-x-0"
+              : "translate-y-full lg:translate-y-0 lg:-translate-x-full"
+          }`}
+        >
+          <SpendingQaPanel
+            receipts={auditedReceipts}
+            targetCurrency={targetCurrency}
+            members={members}
+            onSelectReceipt={(id) => {
+              openReceipt(id);
+            }}
+            byokKey={byokKey}
+            isActive={qaOpen}
+            onClose={() => setQaOpen(false)}
+            onStreamingChange={setQaStreaming}
+          />
+        </div>
+      </div>
+
+      {/* Mobile / Tablet Slide-Over Receipt Inspector Sheet (z-50, layers cleanly ABOVE Q&A drawer!) */}
       {mobileInspectorOpen && selectedReceipt && (
         <div
           className="fixed inset-0 z-50 flex flex-col justify-end bg-[#171614]/40 lg:hidden"
           onClick={() => setMobileInspectorOpen(false)}
         >
           <div
-            className="animate-sheet-in max-h-[90dvh] overflow-y-auto rounded-t-2xl bg-[#F6F5F2] p-3 pb-6"
+            className="animate-sheet-in max-h-[90dvh] overflow-y-auto rounded-t-2xl bg-[#F6F5F2] p-3 pb-[max(1.5rem,env(safe-area-inset-bottom))]"
             onClick={(e) => e.stopPropagation()}
           >
             <ReceiptInspector
@@ -912,6 +1163,7 @@ export function TallybookApp() {
         </div>
       )}
 
+      {/* Policy & Key Modal (z-60) */}
       <PolicyModal
         open={policyOpen}
         targetCurrency={targetCurrency}
