@@ -317,6 +317,7 @@ RULES:
 2. Always reference specific receipt IDs in square brackets (e.g. [R-01], [R-03]) for every receipt supporting your answer.
 3. If no receipts match the question, state that clearly instead of guessing.
 4. Report amounts in ${targetCurrency} (and mention original currency when helpful).
+5. Format your answer in concise plain prose and short bullet points; do not use Markdown tables.
 
 Current ledger overview:
 ${receiptIndex}`;
