@@ -2,16 +2,14 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  ArrowLeftRight,
   BarChart3,
-  Check,
   Download,
   FileSpreadsheet,
   FileText,
+  LayoutDashboard,
   Loader2,
   Menu,
   MessageSquareText,
-  Pencil,
   RefreshCw,
   RotateCcw,
   ShieldAlert,
@@ -25,7 +23,7 @@ import {
   AnimatedOverlay,
   Badge,
   Button,
-  Input,
+  ConfirmModal,
   Select,
   SlidingTabs,
   TallyCard,
@@ -49,6 +47,7 @@ import {
 } from "@/lib/job-store";
 import { computeSplitSettlement } from "@/lib/split";
 import {
+  DEFAULT_CUSTOM_FLAG_KEYWORDS,
   DEFAULT_POLICY,
   SUPPORTED_TARGET_CURRENCIES,
   defaultPolicyForCurrency,
@@ -56,13 +55,14 @@ import {
   type SpendingPolicy,
 } from "@/lib/types";
 import { LedgerTable } from "./LedgerTable";
-import { PolicyModal } from "./PolicyModal";
 import { ReceiptDropzone, type ProcessingJob } from "./ReceiptDropzone";
 import { ReceiptInspector } from "./ReceiptInspector";
+import { SettingsPage, type ActiveFxPair } from "./SettingsPage";
 import { SpendingCharts } from "./SpendingCharts";
 import { SpendingQaPanel } from "./SpendingQaPanel";
 import { SplitCostsPanel } from "./SplitCostsPanel";
 
+type ActivePage = "dashboard" | "settings";
 type ActiveTab = "ledger" | "charts" | "split";
 
 interface SampleManifestEntry {
@@ -72,8 +72,15 @@ interface SampleManifestEntry {
   defaultPayer?: string;
 }
 
+interface ConfirmDialogState {
+  title: string;
+  description: string;
+  confirmLabel: string;
+  onConfirm: () => void;
+}
+
 const STORAGE_KEY = "tallybook_state_v1";
-const MAX_BATCH_FILES = 20;
+const MAX_BATCH_FILES = 30;
 
 const CATEGORY_SWATCHES = [
   "#F4D799",
@@ -94,11 +101,11 @@ function computeNextReceiptNumber(list: ReceiptRecord[]): number {
 }
 
 export function TallybookApp() {
+  const [activePage, setActivePage] = useState<ActivePage>("dashboard");
+  const [activeTab, setActiveTab] = useState<ActiveTab>("ledger");
   const [receipts, setReceipts] = useState<ReceiptRecord[]>([]);
   const [targetCurrency, setTargetCurrency] = useState<string>("USD");
   const [agreedRates, setAgreedRates] = useState<Record<string, number>>({});
-  const [editingPair, setEditingPair] = useState<string | null>(null);
-  const [pairDraft, setPairDraft] = useState("");
   const [policy, setPolicy] = useState<SpendingPolicy>(DEFAULT_POLICY);
   const [policyCustomized, setPolicyCustomized] = useState(false);
   const [members, setMembers] = useState<string[]>(["Alex", "Sam", "Jordan"]);
@@ -108,19 +115,21 @@ export function TallybookApp() {
   const [qaStreaming, setQaStreaming] = useState(false);
   const [chatResetKey, setChatResetKey] = useState(0);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const [activeTab, setActiveTab] = useState<ActiveTab>("ledger");
   const [jobs, setJobs] = useState<ProcessingJob[]>([]);
-  const [policyOpen, setPolicyOpen] = useState(false);
-  const [byokKey, setByokKey] = useState("");
   const [isRefreshingFx, setIsRefreshingFx] = useState(false);
   const [banner, setBanner] = useState<string | null>(null);
+  const [confirmDialog, setConfirmDialog] =
+    useState<ConfirmDialogState | null>(null);
 
   const counterRef = useRef(1);
   const hasHydratedRef = useRef(false);
+  const isUnloadingRef = useRef(false);
   const receiptsRef = useRef<ReceiptRecord[]>([]);
   const targetCurrencyRef = useRef<string>("USD");
+  const agreedRatesRef = useRef<Record<string, number>>({});
+  const policyRef = useRef<SpendingPolicy>(DEFAULT_POLICY);
+  const policyCustomizedRef = useRef(false);
   const membersRef = useRef<string[]>(["Alex", "Sam", "Jordan"]);
-  const byokKeyRef = useRef<string>("");
   const fxTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(
     new Map()
   );
@@ -138,12 +147,33 @@ export function TallybookApp() {
   }, [targetCurrency]);
 
   useEffect(() => {
+    agreedRatesRef.current = agreedRates;
+  }, [agreedRates]);
+
+  useEffect(() => {
+    policyRef.current = policy;
+  }, [policy]);
+
+  useEffect(() => {
+    policyCustomizedRef.current = policyCustomized;
+  }, [policyCustomized]);
+
+  useEffect(() => {
     membersRef.current = members;
   }, [members]);
 
+  // Track page unload/refresh so aborted fetches NEVER delete pending IndexedDB jobs
   useEffect(() => {
-    byokKeyRef.current = byokKey;
-  }, [byokKey]);
+    const markUnloading = () => {
+      isUnloadingRef.current = true;
+    };
+    window.addEventListener("beforeunload", markUnloading);
+    window.addEventListener("pagehide", markUnloading);
+    return () => {
+      window.removeEventListener("beforeunload", markUnloading);
+      window.removeEventListener("pagehide", markUnloading);
+    };
+  }, []);
 
   // Clean up pending FX timers / AbortController on unmount
   useEffect(() => {
@@ -153,6 +183,43 @@ export function TallybookApp() {
       timers.clear();
       fxAbortRef.current?.abort();
     };
+  }, []);
+
+  /**
+   * Synchronously flush current ledger to localStorage using cached compact thumbnails.
+   * Called immediately when each receipt finishes extracting so even an instant F5
+   * 1ms later preserves the newly completed receipt before its IndexedDB job is removed.
+   */
+  const flushWorkspaceSync = useCallback((nextReceipts: ReceiptRecord[]) => {
+    const leanReceipts = nextReceipts.map((r) => ({
+      ...r,
+      previewDataUrl:
+        thumbnailsRef.current.get(r.fileHash) ??
+        (r.previewDataUrl.length <= 45_000 ? r.previewDataUrl : ""),
+    }));
+    const payload = {
+      receipts: leanReceipts,
+      targetCurrency: targetCurrencyRef.current,
+      agreedRates: agreedRatesRef.current,
+      policy: policyRef.current,
+      policyCustomized: policyCustomizedRef.current,
+      members: membersRef.current,
+    };
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
+    } catch {
+      try {
+        localStorage.setItem(
+          STORAGE_KEY,
+          JSON.stringify({
+            ...payload,
+            receipts: leanReceipts.map((r) => ({ ...r, previewDataUrl: "" })),
+          })
+        );
+      } catch {
+        // Ignore quota errors
+      }
+    }
   }, []);
 
   const refreshFxForItems = useCallback(
@@ -247,9 +314,9 @@ export function TallybookApp() {
   );
 
   /**
-   * Core refresh-resilient job runner:
-   * Processes persisted jobs from IndexedDB and removes each job only after its
-   * extracted receipt is committed to React state.
+   * Stress-test-proof refresh-resilient job runner:
+   * - Jobs stay in IndexedDB until extraction SUCCEEDS AND localStorage is flushed.
+   * - Never removes jobs inside catch() so repeated F5 refreshes never drop queued files!
    */
   const runPersistedJobs = useCallback(
     async (pendingJobs: PersistedPendingJob[]) => {
@@ -266,12 +333,14 @@ export function TallybookApp() {
       });
 
       const updateJob = (jobId: string, patch: Partial<ProcessingJob>) => {
+        if (isUnloadingRef.current) return;
         setJobs((prev) =>
           prev.map((j) => (j.id === jobId ? { ...j, ...patch } : j))
         );
       };
 
       const processOne = async (job: PersistedPendingJob) => {
+        if (isUnloadingRef.current) return;
         try {
           let imageDataUrl = job.imageDataUrl;
           let thumbnailDataUrl = job.thumbnailDataUrl;
@@ -280,10 +349,10 @@ export function TallybookApp() {
           let fileName = job.fileName;
           let fileType = job.fileType;
 
-          // If this was a sample descriptor persisted before download, fetch & prepare it now
           if (!imageDataUrl && job.sampleUrl) {
             updateJob(job.id, { stage: "preparing" });
             const fileRes = await fetch(job.sampleUrl);
+            if (isUnloadingRef.current) return;
             if (!fileRes.ok) {
               throw new Error(`Failed to fetch sample ${job.fileName}`);
             }
@@ -292,6 +361,8 @@ export function TallybookApp() {
               type: job.fileType || blob.type || "image/png",
             });
             const prepared = await prepareReceiptFile(file);
+            if (isUnloadingRef.current) return;
+
             imageDataUrl = prepared.imageDataUrl;
             thumbnailDataUrl = prepared.thumbnailDataUrl;
             fileHash = prepared.fileHash;
@@ -310,6 +381,7 @@ export function TallybookApp() {
             ]);
           }
 
+          if (isUnloadingRef.current) return;
           if (!imageDataUrl || !fileHash) {
             throw new Error("Missing prepared receipt image");
           }
@@ -321,13 +393,6 @@ export function TallybookApp() {
           const activeCurrency = targetCurrencyRef.current;
           updateJob(job.id, { stage: "extracting" });
 
-          const headers: Record<string, string> = {
-            "Content-Type": "application/json",
-          };
-          if (byokKeyRef.current.trim()) {
-            headers["x-openrouter-key"] = byokKeyRef.current.trim();
-          }
-
           let extraction;
           let fx: ReceiptRecord["fx"] = null;
           let fxError: string | null = null;
@@ -335,7 +400,7 @@ export function TallybookApp() {
 
           const res = await fetch("/api/extract", {
             method: "POST",
-            headers,
+            headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
               imageDataUrl,
               fileName,
@@ -344,8 +409,11 @@ export function TallybookApp() {
             }),
           });
 
+          if (isUnloadingRef.current) return;
+
           if (res.ok) {
             const data = await res.json();
+            if (isUnloadingRef.current) return;
             extraction = data.extraction;
             fx = data.fx;
             fxError = data.fxError;
@@ -356,6 +424,7 @@ export function TallybookApp() {
               detail: "OCR fallback",
             });
             extraction = await runTesseractFallback(imageDataUrl, textHint);
+            if (isUnloadingRef.current) return;
             modelUsed = textHint
               ? "pdf-text (local fallback)"
               : "tesseract.js (browser fallback)";
@@ -378,6 +447,7 @@ export function TallybookApp() {
                   ],
                 }),
               });
+              if (isUnloadingRef.current) return;
               if (fxRes.ok) {
                 const fxData = await fxRes.json();
                 fx = fxData.results?.single?.fx ?? null;
@@ -385,6 +455,8 @@ export function TallybookApp() {
               }
             }
           }
+
+          if (isUnloadingRef.current) return;
 
           const receiptId = `R-${String(counterRef.current++).padStart(2, "0")}`;
           const activeMembers = membersRef.current;
@@ -423,14 +495,14 @@ export function TallybookApp() {
             createdAt: new Date().toISOString(),
           };
 
-          setReceipts((prev) => {
-            const next = [...prev, record];
-            receiptsRef.current = next;
-            return next;
-          });
+          const nextList = [...receiptsRef.current, record];
+          receiptsRef.current = nextList;
+          // Flush localStorage synchronously BEFORE removing the job from IndexedDB!
+          flushWorkspaceSync(nextList);
+          setReceipts(nextList);
           setSelectedId((prev) => prev ?? receiptId);
 
-          // Job succeeded: remove from IndexedDB queue
+          // Safe to remove from IndexedDB now that localStorage already holds the receipt
           await removePendingJob(job.id);
 
           if (
@@ -450,7 +522,9 @@ export function TallybookApp() {
               : "Flagged unreadable",
           });
         } catch (err) {
-          await removePendingJob(job.id);
+          // NEVER delete from IndexedDB on error/abort during page unload!
+          // That way spamming F5 keeps every unfinished job queued safely.
+          if (isUnloadingRef.current) return;
           updateJob(job.id, {
             stage: "error",
             detail: err instanceof Error ? err.message.slice(0, 42) : "Error",
@@ -458,12 +532,12 @@ export function TallybookApp() {
         }
       };
 
-      const concurrency = 2;
+      const concurrency = 3;
       let cursor = 0;
       const workers = Array.from(
         { length: Math.min(concurrency, pendingJobs.length) },
         async () => {
-          while (cursor < pendingJobs.length) {
+          while (cursor < pendingJobs.length && !isUnloadingRef.current) {
             const i = cursor++;
             await processOne(pendingJobs[i]);
           }
@@ -471,11 +545,13 @@ export function TallybookApp() {
       );
       await Promise.all(workers);
 
-      setTimeout(() => {
-        setJobs((prev) => prev.filter((j) => j.stage !== "done"));
-      }, 4500);
+      if (!isUnloadingRef.current) {
+        setTimeout(() => {
+          setJobs((prev) => prev.filter((j) => j.stage !== "done"));
+        }, 4500);
+      }
     },
-    [refreshFxForItems]
+    [flushWorkspaceSync, refreshFxForItems]
   );
 
   // Hydrate saved workspace from localStorage AND auto-resume any unfinished IndexedDB extraction jobs
@@ -494,8 +570,14 @@ export function TallybookApp() {
         };
         const restoredCurrency = saved.targetCurrency || "USD";
         const isCustom = Boolean(saved.policyCustomized);
-        let restoredPolicy =
+        let restoredPolicy: SpendingPolicy =
           saved.policy || defaultPolicyForCurrency(restoredCurrency);
+        if (!Array.isArray(restoredPolicy.customFlagKeywords)) {
+          restoredPolicy = {
+            ...restoredPolicy,
+            customFlagKeywords: [...DEFAULT_CUSTOM_FLAG_KEYWORDS],
+          };
+        }
         if (
           !isCustom &&
           restoredCurrency !== "USD" &&
@@ -513,9 +595,12 @@ export function TallybookApp() {
         targetCurrencyRef.current = restoredCurrency;
         if (saved.agreedRates && typeof saved.agreedRates === "object") {
           setAgreedRates(saved.agreedRates);
+          agreedRatesRef.current = saved.agreedRates;
         }
         setPolicy(restoredPolicy);
+        policyRef.current = restoredPolicy;
         setPolicyCustomized(isCustom);
+        policyCustomizedRef.current = isCustom;
         if (saved.members && saved.members.length > 0) {
           setMembers(saved.members);
           membersRef.current = saved.members;
@@ -534,7 +619,6 @@ export function TallybookApp() {
       hasHydratedRef.current = true;
     }
 
-    // Resume unfinished extraction jobs saved before a browser refresh
     if (!isResumingRef.current) {
       isResumingRef.current = true;
       loadPendingJobs().then(async (pending) => {
@@ -560,7 +644,7 @@ export function TallybookApp() {
     }
   }, [runPersistedJobs]);
 
-  // Persist lean workspace (compact thumbnails only) so localStorage stays well under 5MB
+  // Persist lean workspace (compact thumbnails only) on every state update
   useEffect(() => {
     if (!hasHydratedRef.current) return;
     let cancelled = false;
@@ -602,7 +686,6 @@ export function TallybookApp() {
       }
     };
 
-    // Short 80ms debounce so mid-batch completions flush right away before any refresh
     const timer = setTimeout(persist, 80);
     return () => {
       cancelled = true;
@@ -612,12 +695,12 @@ export function TallybookApp() {
 
   // Centralized body scroll lock for modals and drawers
   useEffect(() => {
-    const anyOverlay = inspectorOpen || policyOpen || qaOpen;
+    const anyOverlay = inspectorOpen || Boolean(confirmDialog) || qaOpen;
     if (!anyOverlay) return;
     const prev = document.body.style.overflow;
     if (
-      policyOpen ||
       inspectorOpen ||
+      Boolean(confirmDialog) ||
       (qaOpen && typeof window !== "undefined" && window.innerWidth < 1024)
     ) {
       document.body.style.overflow = "hidden";
@@ -625,19 +708,19 @@ export function TallybookApp() {
     return () => {
       document.body.style.overflow = prev;
     };
-  }, [inspectorOpen, policyOpen, qaOpen]);
+  }, [inspectorOpen, confirmDialog, qaOpen]);
 
   // Close Q&A drawer on Escape key when no top-layer modal is open
   useEffect(() => {
     if (!qaOpen) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !policyOpen && !inspectorOpen) {
+      if (e.key === "Escape" && !inspectorOpen && !confirmDialog) {
         setQaOpen(false);
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [qaOpen, policyOpen, inspectorOpen]);
+  }, [qaOpen, inspectorOpen, confirmDialog]);
 
   // Apply Agreed Rate overrides cleanly on top of Daily ECB/Frankfurter rates
   const effectiveReceipts = useMemo(() => {
@@ -661,7 +744,9 @@ export function TallybookApp() {
       const agreed = agreedRates[pairKey];
       if (typeof agreed === "number" && Number.isFinite(agreed) && agreed > 0) {
         const convertedTotal =
-          r.total !== null ? roundCurrency(r.total * agreed, to) : r.fx.convertedTotal;
+          r.total !== null
+            ? roundCurrency(r.total * agreed, to)
+            : r.fx.convertedTotal;
         const convertedTax =
           r.tax !== null ? roundCurrency(r.tax * agreed, to) : null;
         return {
@@ -712,21 +797,8 @@ export function TallybookApp() {
     [auditedReceipts, members, targetCurrency]
   );
 
-  // Active foreign FX currency pairs in the ledger (for Daily vs Agreed FX Rate Strip)
-  const fxPairs = useMemo(() => {
-    const map = new Map<
-      string,
-      {
-        pairKey: string;
-        from: string;
-        to: string;
-        dailyRate: number;
-        agreedRate: number | null;
-        rateDate: string;
-        source: string;
-        count: number;
-      }
-    >();
+  const fxPairs = useMemo<ActiveFxPair[]>(() => {
+    const map = new Map<string, ActiveFxPair>();
     for (const r of auditedReceipts) {
       if (!r.fx) continue;
       const from = r.fx.from.toUpperCase();
@@ -764,7 +836,6 @@ export function TallybookApp() {
       j.stage === "converting"
   );
 
-  // Opens bottom-sheet drawer on mobile (<lg) and centered modal on desktop (>=lg)
   const openReceipt = (id: string) => {
     setSelectedId(id);
     setInspectorOpen(true);
@@ -773,7 +844,6 @@ export function TallybookApp() {
   const handleCurrencyChange = async (nextCurrency: string) => {
     setTargetCurrency(nextCurrency);
     targetCurrencyRef.current = nextCurrency;
-    setEditingPair(null);
     if (!policyCustomized) {
       const scaled = defaultPolicyForCurrency(nextCurrency);
       setPolicy((prev) => ({
@@ -783,6 +853,18 @@ export function TallybookApp() {
       }));
     }
     await refreshFxForItems(receiptsRef.current, nextCurrency, true);
+  };
+
+  const handleSetAgreedRate = (pairKey: string, rate: number | null) => {
+    setAgreedRates((prev) => {
+      const next = { ...prev };
+      if (rate === null || !Number.isFinite(rate) || rate <= 0) {
+        delete next[pairKey];
+      } else {
+        next[pairKey] = rate;
+      }
+      return next;
+    });
   };
 
   const handleFilesSelected = useCallback(
@@ -798,7 +880,6 @@ export function TallybookApp() {
       const batch = files.slice(0, MAX_BATCH_FILES);
       const baseTs = Date.now();
 
-      // Show immediate preparing chips while preparing bytes for IndexedDB
       const prepJobs: ProcessingJob[] = batch.map((f, idx) => ({
         id: `job-${baseTs}-${idx}`,
         fileName: f.name,
@@ -864,7 +945,6 @@ export function TallybookApp() {
           createdAt: baseTs + idx,
         })
       );
-      // Save immediately to IndexedDB before any network extraction begins
       await savePendingJobs(persistedSamples);
       await runPersistedJobs(persistedSamples);
     } catch (err) {
@@ -872,6 +952,11 @@ export function TallybookApp() {
         err instanceof Error ? err.message : "Failed to load sample receipts"
       );
     }
+  };
+
+  const handleDismissJob = async (jobId: string) => {
+    await removePendingJob(jobId);
+    setJobs((prev) => prev.filter((j) => j.id !== jobId));
   };
 
   const handleTestDuplicate = () => {
@@ -886,6 +971,7 @@ export function TallybookApp() {
       createdAt: new Date().toISOString(),
     };
     setReceipts((prev) => [...prev, dupRecord]);
+    setActivePage("dashboard");
     setActiveTab("ledger");
     openReceipt(dupId);
     setBanner(
@@ -933,39 +1019,76 @@ export function TallybookApp() {
     );
   };
 
-  const handleDeleteReceipt = (id: string) => {
-    setReceipts((prev) => prev.filter((r) => r.id !== id));
-    if (selectedId === id) {
-      setSelectedId(null);
-      setInspectorOpen(false);
-    }
-  };
-
-  const handleSaveAgreedRate = (pairKey: string) => {
-    const cleaned = pairDraft.trim();
-    if (!cleaned) {
-      setAgreedRates((prev) => {
-        const next = { ...prev };
-        delete next[pairKey];
-        return next;
-      });
-      setEditingPair(null);
-      return;
-    }
-    const parsed = Number(cleaned);
-    if (Number.isFinite(parsed) && parsed > 0) {
-      setAgreedRates((prev) => ({ ...prev, [pairKey]: parsed }));
-      setEditingPair(null);
-    }
-  };
-
-  const handleClearAgreedRate = (pairKey: string) => {
-    setAgreedRates((prev) => {
-      const next = { ...prev };
-      delete next[pairKey];
-      return next;
+  const requestDeleteReceipt = (id: string) => {
+    const target = auditedReceipts.find((r) => r.id === id);
+    const label = target
+      ? `${target.id} (${target.merchant || target.fileName})`
+      : id;
+    setConfirmDialog({
+      title: `Delete receipt ${target?.id || id}?`,
+      description: `This permanently removes ${label} from your ledger and recalculates totals, splits, and exports.`,
+      confirmLabel: "Delete receipt",
+      onConfirm: () => {
+        setReceipts((prev) => prev.filter((r) => r.id !== id));
+        if (selectedId === id) {
+          setSelectedId(null);
+          setInspectorOpen(false);
+        }
+      },
     });
-    setEditingPair(null);
+  };
+
+  const requestRemoveMember = (name: string) => {
+    if (members.length <= 1) return;
+    setConfirmDialog({
+      title: `Remove ${name} from team?`,
+      description: `Receipts paid by ${name} will be reassigned to the next remaining member and split shares will recalculate.`,
+      confirmLabel: "Remove member",
+      onConfirm: () => {
+        const nextMembers = members.filter((m) => m !== name);
+        setMembers(nextMembers);
+        setReceipts((prev) =>
+          prev.map((r) => {
+            const nextSplit = r.splitAmong.filter((m) => m !== name);
+            return {
+              ...r,
+              paidBy: r.paidBy === name ? nextMembers[0] : r.paidBy,
+              splitAmong: nextSplit.length > 0 ? nextSplit : [...nextMembers],
+            };
+          })
+        );
+      },
+    });
+  };
+
+  const executeClearAll = () => {
+    for (const timer of fxTimersRef.current.values()) clearTimeout(timer);
+    fxTimersRef.current.clear();
+    fxAbortRef.current?.abort();
+    fxSeqRef.current += 1;
+    setIsRefreshingFx(false);
+    setJobs([]);
+    setReceipts([]);
+    receiptsRef.current = [];
+    setAgreedRates({});
+    setSelectedId(null);
+    setInspectorOpen(false);
+    setMobileMenuOpen(false);
+    setBanner(null);
+    setChatResetKey((k) => k + 1);
+    counterRef.current = 1;
+    thumbnailsRef.current.clear();
+    localStorage.removeItem(STORAGE_KEY);
+    clearPendingJobs();
+  };
+
+  const requestClearAll = () => {
+    setConfirmDialog({
+      title: "Clear entire workspace?",
+      description: `This removes all ${auditedReceipts.length} receipt${auditedReceipts.length === 1 ? "" : "s"}, pending extractions, agreed FX overrides, and chat history.`,
+      confirmLabel: "Clear workspace",
+      onConfirm: executeClearAll,
+    });
   };
 
   const handleExportCsv = () => {
@@ -989,47 +1112,26 @@ export function TallybookApp() {
     }
   };
 
-  const handleClearAll = () => {
-    for (const timer of fxTimersRef.current.values()) clearTimeout(timer);
-    fxTimersRef.current.clear();
-    fxAbortRef.current?.abort();
-    fxSeqRef.current += 1;
-    setIsRefreshingFx(false);
-    setJobs([]);
-    setReceipts([]);
-    setAgreedRates({});
-    setEditingPair(null);
-    setSelectedId(null);
-    setInspectorOpen(false);
-    setMobileMenuOpen(false);
-    setBanner(null);
-    setChatResetKey((k) => k + 1);
-    counterRef.current = 1;
-    thumbnailsRef.current.clear();
-    localStorage.removeItem(STORAGE_KEY);
-    clearPendingJobs();
-  };
+  const hideFab = qaOpen || inspectorOpen || Boolean(confirmDialog);
 
-  const hideFab = qaOpen || inspectorOpen || policyOpen;
+  const customRateCount = Object.keys(agreedRates).filter((k) =>
+    k.endsWith(`->${targetCurrency.toUpperCase()}`)
+  ).length;
 
-  const viewMeta: Record<ActiveTab, { title: string; subtitle: string }> = {
-    ledger: {
-      title: "Expense ledger",
-      subtitle: "Verified line items, historical FX rates, and audit flags",
-    },
-    charts: {
-      title: "Spending analytics",
-      subtitle: "Weekly cashflow trends and category allocation",
-    },
-    split: {
-      title: "Team split costs",
-      subtitle: "Minimum transfers to settle shared expenses",
-    },
-  };
+  const pageHeader =
+    activePage === "dashboard"
+      ? {
+          title: "Expense dashboard",
+          subtitle: "Upload receipts, audit anomalies, inspect trends, and split team costs",
+        }
+      : {
+          title: "FX & policy settings",
+          subtitle: "Manage daily vs agreed exchange rates, spending caps, and custom flag keywords",
+        };
 
   return (
     <div className="bg-ledger-canvas min-h-screen text-[#141311] lg:flex">
-      {/* Desktop Left Workspace Rail (Ramp / Mercury architecture) */}
+      {/* Desktop Left Sidebar: Distinct Pages (Dashboard vs FX & Policy Settings) */}
       <aside className="hidden lg:sticky lg:top-0 lg:flex lg:h-screen lg:w-[236px] lg:shrink-0 lg:flex-col lg:border-r lg:border-[rgba(20,19,17,0.09)] lg:bg-white">
         {/* Brand Header */}
         <div className="flex h-15 items-center justify-between border-b border-[rgba(20,19,17,0.08)] px-4">
@@ -1047,71 +1149,72 @@ export function TallybookApp() {
           <Badge variant="mono">{targetCurrency}</Badge>
         </div>
 
-        {/* Navigation Links */}
+        {/* Distinct Page Navigation */}
         <div className="flex-1 space-y-5 overflow-y-auto px-3 py-4">
           <div>
             <div className="mb-1.5 px-2.5 text-[11px] font-medium text-[#7C766E]">
-              Workspace
+              Navigation
             </div>
-            <nav aria-label="Primary navigation" className="space-y-0.5">
-              {(
-                [
-                  {
-                    id: "ledger",
-                    label: "Ledger",
-                    icon: FileText,
-                    count: auditedReceipts.length,
-                  },
-                  {
-                    id: "charts",
-                    label: "Summary charts",
-                    icon: BarChart3,
-                    count: 0,
-                  },
-                  {
-                    id: "split",
-                    label: "Split costs",
-                    icon: Users,
-                    count: split.transfers.length,
-                  },
-                ] as const
-              ).map((item) => {
-                const Icon = item.icon;
-                const active = activeTab === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => setActiveTab(item.id)}
-                    className={`flex h-9 w-full cursor-pointer items-center justify-between rounded-lg px-2.5 text-[13px] font-medium transition-colors duration-150 ${
-                      active
-                        ? "bg-[#EBF6F2] text-[#0D5C46]"
-                        : "text-[#524E48] hover:bg-[#FAF8F4] hover:text-[#141311]"
+            <nav aria-label="Primary pages" className="space-y-1">
+              <button
+                type="button"
+                onClick={() => setActivePage("dashboard")}
+                className={`flex h-9 w-full cursor-pointer items-center justify-between rounded-lg px-2.5 text-[13px] font-medium transition-colors duration-150 ${
+                  activePage === "dashboard"
+                    ? "bg-[#EBF6F2] text-[#0D5C46]"
+                    : "text-[#524E48] hover:bg-[#FAF8F4] hover:text-[#141311]"
+                }`}
+              >
+                <span className="inline-flex items-center gap-2.5">
+                  <LayoutDashboard
+                    className={`h-4 w-4 ${
+                      activePage === "dashboard"
+                        ? "text-[#0D5C46]"
+                        : "text-[#7C766E]"
+                    }`}
+                    strokeWidth={1.65}
+                  />
+                  Dashboard
+                </span>
+                {auditedReceipts.length > 0 && (
+                  <span
+                    className={`rounded-full px-1.5 py-0.5 font-mono text-[11px] leading-none tabular-nums ${
+                      activePage === "dashboard"
+                        ? "bg-white text-[#0D5C46] shadow-[0_1px_1px_rgba(13,92,70,0.08)]"
+                        : "bg-[#F4F2EC] text-[#7C766E]"
                     }`}
                   >
-                    <span className="inline-flex items-center gap-2.5">
-                      <Icon
-                        className={`h-4 w-4 ${
-                          active ? "text-[#0D5C46]" : "text-[#7C766E]"
-                        }`}
-                        strokeWidth={1.65}
-                      />
-                      {item.label}
-                    </span>
-                    {item.count > 0 && (
-                      <span
-                        className={`rounded-full px-1.5 py-0.5 font-mono text-[11px] leading-none tabular-nums ${
-                          active
-                            ? "bg-white text-[#0D5C46] shadow-[0_1px_1px_rgba(13,92,70,0.08)]"
-                            : "bg-[#F4F2EC] text-[#7C766E]"
-                        }`}
-                      >
-                        {item.count}
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
+                    {auditedReceipts.length}
+                  </span>
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setActivePage("settings")}
+                className={`flex h-9 w-full cursor-pointer items-center justify-between rounded-lg px-2.5 text-[13px] font-medium transition-colors duration-150 ${
+                  activePage === "settings"
+                    ? "bg-[#EBF6F2] text-[#0D5C46]"
+                    : "text-[#524E48] hover:bg-[#FAF8F4] hover:text-[#141311]"
+                }`}
+              >
+                <span className="inline-flex items-center gap-2.5">
+                  <SlidersHorizontal
+                    className={`h-4 w-4 ${
+                      activePage === "settings"
+                        ? "text-[#0D5C46]"
+                        : "text-[#7C766E]"
+                    }`}
+                    strokeWidth={1.65}
+                  />
+                  FX &amp; Policy
+                </span>
+                {summary.policyViolationCount > 0 ? (
+                  <Badge variant="warning">{summary.policyViolationCount}</Badge>
+                ) : customRateCount > 0 ? (
+                  <Badge variant="brand">{customRateCount} FX</Badge>
+                ) : null}
+              </button>
             </nav>
           </div>
 
@@ -1143,12 +1246,12 @@ export function TallybookApp() {
 
           <div className="space-y-3 border-t border-[rgba(20,19,17,0.08)] pt-4">
             <div className="px-2.5 text-[11px] font-medium text-[#7C766E]">
-              Report controls
+              Quick currency
             </div>
 
             <div className="px-1">
               <div className="mb-1 flex items-center justify-between text-[11px] text-[#524E48]">
-                <span>Target currency</span>
+                <span>Report currency</span>
                 {isRefreshingFx && (
                   <RefreshCw
                     className="h-3 w-3 animate-spin text-[#0D5C46]"
@@ -1168,31 +1271,6 @@ export function TallybookApp() {
                   </option>
                 ))}
               </Select>
-            </div>
-
-            <div className="px-1">
-              <Button
-                type="button"
-                variant="secondary"
-                size="md"
-                onClick={() => setPolicyOpen(true)}
-                className="w-full justify-between"
-              >
-                <span className="inline-flex items-center gap-2">
-                  <SlidersHorizontal
-                    className="h-3.5 w-3.5 text-[#524E48]"
-                    strokeWidth={1.65}
-                  />
-                  Policy &amp; Key
-                </span>
-                {policy.enabled && summary.policyViolationCount > 0 ? (
-                  <Badge variant="warning">{summary.policyViolationCount}</Badge>
-                ) : (
-                  <Badge variant={policy.enabled ? "success" : "neutral"}>
-                    {policy.enabled ? "On" : "Off"}
-                  </Badge>
-                )}
-              </Button>
             </div>
           </div>
         </div>
@@ -1230,7 +1308,7 @@ export function TallybookApp() {
               type="button"
               variant="ghost"
               size="xs"
-              onClick={handleClearAll}
+              onClick={requestClearAll}
               className="w-full text-[#7C766E] hover:bg-[#FEF2F2] hover:text-[#B91C1C]"
             >
               <RotateCcw className="h-3 w-3" strokeWidth={1.65} />
@@ -1257,7 +1335,7 @@ export function TallybookApp() {
             </div>
 
             <div className="flex items-center gap-2">
-              <div className="w-[88px]">
+              <div className="w-[84px]">
                 <Select
                   aria-label="Report currency"
                   mono
@@ -1278,7 +1356,7 @@ export function TallybookApp() {
                 variant="secondary"
                 size="icon"
                 onClick={() => setMobileMenuOpen((v) => !v)}
-                aria-label="Toggle actions menu"
+                aria-label="Toggle navigation and actions menu"
               >
                 {mobileMenuOpen ? (
                   <X className="h-4 w-4" strokeWidth={1.65} />
@@ -1287,6 +1365,39 @@ export function TallybookApp() {
                 )}
               </Button>
             </div>
+          </div>
+
+          {/* Mobile Page Switcher Strip */}
+          <div className="flex items-center gap-1 border-t border-[rgba(20,19,17,0.06)] bg-[#FAF8F4] px-4 py-1.5">
+            <button
+              type="button"
+              onClick={() => setActivePage("dashboard")}
+              className={`inline-flex h-8 flex-1 items-center justify-center gap-1.5 rounded-lg text-[12px] font-medium transition-colors ${
+                activePage === "dashboard"
+                  ? "bg-white text-[#0D5C46] shadow-[0_1px_2px_rgba(20,19,17,0.08)]"
+                  : "text-[#524E48]"
+              }`}
+            >
+              <LayoutDashboard className="h-3.5 w-3.5" strokeWidth={1.7} />
+              Dashboard
+            </button>
+            <button
+              type="button"
+              onClick={() => setActivePage("settings")}
+              className={`inline-flex h-8 flex-1 items-center justify-center gap-1.5 rounded-lg text-[12px] font-medium transition-colors ${
+                activePage === "settings"
+                  ? "bg-white text-[#0D5C46] shadow-[0_1px_2px_rgba(20,19,17,0.08)]"
+                  : "text-[#524E48]"
+              }`}
+            >
+              <SlidersHorizontal className="h-3.5 w-3.5" strokeWidth={1.7} />
+              FX &amp; Policy
+              {summary.policyViolationCount > 0 && (
+                <Badge variant="warning" className="px-1.5 py-0 text-[10px]">
+                  {summary.policyViolationCount}
+                </Badge>
+              )}
+            </button>
           </div>
 
           {/* Smooth open/close animated mobile actions drawer */}
@@ -1298,33 +1409,12 @@ export function TallybookApp() {
             }`}
           >
             <div className="overflow-hidden">
-              <div className="border-t border-[rgba(20,19,17,0.08)] bg-[#FAF8F4] px-4 py-3">
-                <div className="grid grid-cols-2 gap-2">
+              <div className="border-t border-[rgba(20,19,17,0.08)] bg-white px-4 py-3">
+                <div className="grid grid-cols-3 gap-2">
                   <Button
                     type="button"
                     variant="secondary"
-                    size="md"
-                    onClick={() => {
-                      setMobileMenuOpen(false);
-                      setPolicyOpen(true);
-                    }}
-                  >
-                    <SlidersHorizontal
-                      className="h-3.5 w-3.5 text-[#524E48]"
-                      strokeWidth={1.65}
-                    />
-                    Policy &amp; Key
-                    {policy.enabled && summary.policyViolationCount > 0 && (
-                      <Badge variant="warning">
-                        {summary.policyViolationCount}
-                      </Badge>
-                    )}
-                  </Button>
-
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    size="md"
+                    size="sm"
                     disabled={auditedReceipts.length === 0}
                     onClick={handleExportCsv}
                   >
@@ -1332,29 +1422,29 @@ export function TallybookApp() {
                       className="h-3.5 w-3.5 text-[#524E48]"
                       strokeWidth={1.65}
                     />
-                    Export CSV
+                    CSV
                   </Button>
 
                   <Button
                     type="button"
                     variant="primary"
-                    size="md"
+                    size="sm"
                     disabled={auditedReceipts.length === 0}
                     onClick={handleExportPdf}
                   >
                     <Download className="h-3.5 w-3.5" strokeWidth={1.65} />
-                    Export PDF
+                    PDF
                   </Button>
 
                   <Button
                     type="button"
                     variant="danger"
-                    size="md"
+                    size="sm"
                     disabled={auditedReceipts.length === 0}
-                    onClick={handleClearAll}
+                    onClick={requestClearAll}
                   >
                     <RotateCcw className="h-3.5 w-3.5" strokeWidth={1.65} />
-                    Clear all
+                    Clear
                   </Button>
                 </div>
               </div>
@@ -1366,10 +1456,10 @@ export function TallybookApp() {
         <div className="sticky top-0 z-20 hidden h-15 items-center justify-between border-b border-[rgba(20,19,17,0.08)] bg-white/85 px-6 backdrop-blur-sm lg:flex">
           <div className="flex items-baseline gap-3">
             <h1 className="text-[16px] font-semibold tracking-[-0.02em] text-[#141311]">
-              {viewMeta[activeTab].title}
+              {pageHeader.title}
             </h1>
             <span className="text-[12px] text-[#7C766E]">
-              {viewMeta[activeTab].subtitle}
+              {pageHeader.subtitle}
             </span>
           </div>
 
@@ -1400,458 +1490,327 @@ export function TallybookApp() {
             </div>
           )}
 
-          {/* Asymmetric Financial Hero KPI Strip with Rich Backgrounds + SVG Patterns */}
-          <section
-            aria-label="Report summary"
-            className="grid gap-3.5 lg:grid-cols-12"
-          >
-            {/* Deep Tally Emerald Hero Total Spend Card */}
-            <TallyCard
-              variant="hero"
-              pattern="tally-marks"
-              spotlight
-              className="p-4 sm:p-5 lg:col-span-5"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[12px] font-medium text-white/75">
-                  Total reportable spend
-                </span>
-                <Badge variant="hero">{targetCurrency}</Badge>
-              </div>
-
-              <div className="mt-2.5 min-h-[34px] flex items-baseline gap-2.5">
-                {isRefreshingFx ? (
-                  <div className="inline-flex items-center gap-2 font-mono text-[18px] font-medium text-[#F4D799] sm:text-[20px]">
-                    <Loader2 className="h-5 w-5 animate-spin" strokeWidth={2} />
-                    <span>Converting to {targetCurrency}...</span>
+          {activePage === "settings" ? (
+            <SettingsPage
+              targetCurrency={targetCurrency}
+              isRefreshingFx={isRefreshingFx}
+              fxPairs={fxPairs}
+              agreedRates={agreedRates}
+              policy={policy}
+              receipts={auditedReceipts}
+              onChangeCurrency={handleCurrencyChange}
+              onSetAgreedRate={handleSetAgreedRate}
+              onChangePolicy={(next) => {
+                setPolicyCustomized(true);
+                setPolicy(next);
+              }}
+            />
+          ) : (
+            <>
+              {/* Asymmetric Financial Hero KPI Strip */}
+              <section
+                aria-label="Report summary"
+                className="grid gap-3.5 lg:grid-cols-12"
+              >
+                <TallyCard
+                  variant="hero"
+                  pattern="tally-marks"
+                  spotlight
+                  className="p-4 sm:p-5 lg:col-span-5"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[12px] font-medium text-white/75">
+                      Total reportable spend
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      {customRateCount > 0 && (
+                        <Badge variant="hero">
+                          {customRateCount} agreed FX
+                        </Badge>
+                      )}
+                      <Badge variant="hero">{targetCurrency}</Badge>
+                    </div>
                   </div>
-                ) : (
-                  <AnimatedCurrencyValue
-                    value={summary.totalConverted}
-                    formatter={(n) => formatMoney(n, targetCurrency)}
-                    className="text-[26px] font-semibold leading-none tracking-[-0.03em] text-white sm:text-[32px]"
-                  />
-                )}
-              </div>
 
-              {/* Category Composition Micro-Bar */}
-              <div className="mt-4">
-                <div className="flex h-2 w-full overflow-hidden rounded-full bg-white/15">
-                  {summary.categories.length > 0 && !isRefreshingFx ? (
-                    summary.categories.map((c, idx) => (
-                      <div
-                        key={c.category}
-                        title={`${c.category}: ${c.sharePct}%`}
-                        style={{
-                          width: `${Math.max(3, c.sharePct)}%`,
-                          backgroundColor:
-                            CATEGORY_SWATCHES[idx % CATEGORY_SWATCHES.length],
-                        }}
-                        className="h-full border-r border-[#082E24]/50 last:border-r-0 transition-all duration-300"
+                  <div className="mt-2.5 flex min-h-[34px] items-baseline gap-2.5">
+                    {isRefreshingFx ? (
+                      <div className="inline-flex items-center gap-2 font-mono text-[18px] font-medium text-[#F4D799] sm:text-[20px]">
+                        <Loader2
+                          className="h-5 w-5 animate-spin"
+                          strokeWidth={2}
+                        />
+                        <span>Converting to {targetCurrency}...</span>
+                      </div>
+                    ) : (
+                      <AnimatedCurrencyValue
+                        value={summary.totalConverted}
+                        formatter={(n) => formatMoney(n, targetCurrency)}
+                        className="text-[26px] font-semibold leading-none tracking-[-0.03em] text-white sm:text-[32px]"
                       />
-                    ))
-                  ) : (
-                    <div className="h-full w-full bg-white/15" />
-                  )}
-                </div>
+                    )}
+                  </div>
 
-                <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-white/75">
-                  <span className="font-mono tabular-nums">
-                    {isRefreshingFx
-                      ? "Recalculating tax..."
-                      : `Tax ${formatMoney(summary.totalTaxConverted, targetCurrency)}`}
-                  </span>
-                  {summary.categories.length > 0 && !isRefreshingFx && (
-                    <div className="flex flex-wrap items-center gap-2.5">
-                      {summary.categories.slice(0, 3).map((c, idx) => (
-                        <span
-                          key={c.category}
-                          className="inline-flex items-center gap-1 text-white/90"
-                        >
-                          <span
-                            className="h-1.5 w-1.5 rounded-full"
+                  <div className="mt-4">
+                    <div className="flex h-2 w-full overflow-hidden rounded-full bg-white/15">
+                      {summary.categories.length > 0 && !isRefreshingFx ? (
+                        summary.categories.map((c, idx) => (
+                          <div
+                            key={c.category}
+                            title={`${c.category}: ${c.sharePct}%`}
                             style={{
+                              width: `${Math.max(3, c.sharePct)}%`,
                               backgroundColor:
                                 CATEGORY_SWATCHES[
                                   idx % CATEGORY_SWATCHES.length
                                 ],
                             }}
+                            className="h-full border-r border-[#082E24]/50 transition-all duration-300 last:border-r-0"
                           />
-                          {c.category} {c.sharePct}%
-                        </span>
-                      ))}
+                        ))
+                      ) : (
+                        <div className="h-full w-full bg-white/15" />
+                      )}
                     </div>
-                  )}
-                </div>
-              </div>
-            </TallyCard>
 
-            {/* 3 Supporting Audit & Verification Tiles with Subtle SVG Patterns */}
-            <div className="grid grid-cols-3 gap-3 lg:col-span-7">
-              <TallyCard
-                variant="default"
-                pattern="concentric"
-                spotlight
-                className="flex flex-col justify-between p-4"
-              >
-                <div className="flex items-center justify-between gap-1">
-                  <span className="text-[12px] font-medium text-[#524E48]">
-                    Receipts
-                  </span>
-                  <FileText
-                    className="hidden h-3.5 w-3.5 text-[#0D5C46] sm:block"
-                    strokeWidth={1.65}
-                  />
-                </div>
-                <div className="my-2 font-mono text-[22px] font-semibold leading-none tracking-[-0.02em] tabular-nums text-[#141311] sm:text-[26px]">
-                  {summary.includedCount}
-                  <span className="ml-1 text-[13px] font-normal text-[#7C766E]">
-                    /{summary.totalCount}
-                  </span>
-                </div>
-                <div className="text-[11px] leading-4 text-[#7C766E]">
-                  {summary.unconvertedIncludedCount > 0 ? (
-                    <span className="font-medium text-[#B45309]">
-                      {summary.unconvertedIncludedCount} missing FX
-                    </span>
-                  ) : summary.excludedCount > 0 ? (
-                    `${summary.excludedCount} excluded`
-                  ) : (
-                    "All included"
-                  )}
-                </div>
-              </TallyCard>
+                    <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-white/75">
+                      <span className="font-mono tabular-nums">
+                        {isRefreshingFx
+                          ? "Recalculating tax..."
+                          : `Tax ${formatMoney(summary.totalTaxConverted, targetCurrency)}`}
+                      </span>
+                      {summary.categories.length > 0 && !isRefreshingFx && (
+                        <div className="flex flex-wrap items-center gap-2.5">
+                          {summary.categories.slice(0, 3).map((c, idx) => (
+                            <span
+                              key={c.category}
+                              className="inline-flex items-center gap-1 text-white/90"
+                            >
+                              <span
+                                className="h-1.5 w-1.5 rounded-full"
+                                style={{
+                                  backgroundColor:
+                                    CATEGORY_SWATCHES[
+                                      idx % CATEGORY_SWATCHES.length
+                                    ],
+                                }}
+                              />
+                              {c.category} {c.sharePct}%
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </TallyCard>
 
-              <TallyCard
-                variant="default"
-                pattern="ledger-grid"
-                spotlight
-                className="flex flex-col justify-between p-4"
-              >
-                <div className="flex items-center justify-between gap-1">
-                  <span className="text-[12px] font-medium text-[#524E48]">
-                    Audit issues
-                  </span>
-                  <ShieldAlert
-                    className={`hidden h-3.5 w-3.5 sm:block ${
-                      summary.errorFlagCount > 0
-                        ? "text-[#C82829]"
-                        : "text-[#117A4B]"
-                    }`}
-                    strokeWidth={1.65}
-                  />
-                </div>
-                <div
-                  className={`my-2 font-mono text-[22px] font-semibold leading-none tracking-[-0.02em] tabular-nums sm:text-[26px] ${
-                    summary.errorFlagCount > 0
-                      ? "text-[#C82829]"
-                      : "text-[#117A4B]"
-                  }`}
-                >
-                  {summary.errorFlagCount}
-                </div>
-                <div className="text-[11px] leading-4 text-[#7C766E]">
-                  {summary.warningFlagCount} warning
-                  {summary.warningFlagCount === 1 ? "" : "s"}
-                </div>
-              </TallyCard>
+                {/* 3 Supporting Audit & Verification Tiles */}
+                <div className="grid grid-cols-3 gap-3 lg:col-span-7">
+                  <TallyCard
+                    variant="default"
+                    pattern="concentric"
+                    spotlight
+                    className="flex flex-col justify-between p-4"
+                  >
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="text-[12px] font-medium text-[#524E48]">
+                        Receipts
+                      </span>
+                      <FileText
+                        className="hidden h-3.5 w-3.5 text-[#0D5C46] sm:block"
+                        strokeWidth={1.65}
+                      />
+                    </div>
+                    <div className="my-2 font-mono text-[22px] font-semibold leading-none tracking-[-0.02em] tabular-nums text-[#141311] sm:text-[26px]">
+                      {summary.includedCount}
+                      <span className="ml-1 text-[13px] font-normal text-[#7C766E]">
+                        /{summary.totalCount}
+                      </span>
+                    </div>
+                    <div className="text-[11px] leading-4 text-[#7C766E]">
+                      {summary.unconvertedIncludedCount > 0 ? (
+                        <span className="font-medium text-[#B45309]">
+                          {summary.unconvertedIncludedCount} missing FX
+                        </span>
+                      ) : summary.excludedCount > 0 ? (
+                        `${summary.excludedCount} excluded`
+                      ) : (
+                        "All included"
+                      )}
+                    </div>
+                  </TallyCard>
 
-              <TallyCard
-                variant="default"
-                pattern="diagonal-weave"
-                spotlight
-                className="flex flex-col justify-between p-4"
-              >
-                <div className="flex items-center justify-between gap-1">
-                  <span className="text-[12px] font-medium text-[#524E48]">
-                    Policy
-                  </span>
-                  <ShieldCheck
-                    className={`hidden h-3.5 w-3.5 sm:block ${
-                      summary.policyViolationCount > 0
-                        ? "text-[#B45309]"
-                        : "text-[#0D5C46]"
-                    }`}
-                    strokeWidth={1.65}
-                  />
-                </div>
-                <div
-                  className={`my-2 font-mono text-[22px] font-semibold leading-none tracking-[-0.02em] tabular-nums sm:text-[26px] ${
-                    summary.policyViolationCount > 0
-                      ? "text-[#B45309]"
-                      : "text-[#141311]"
-                  }`}
-                >
-                  {summary.policyViolationCount}
-                </div>
-                <div className="text-[11px] leading-4 text-[#7C766E]">
-                  {!policy.enabled
-                    ? "Rules paused"
-                    : summary.policyViolationCount === 0
-                      ? "All compliant"
-                      : "Needs review"}
-                </div>
-              </TallyCard>
-            </div>
-          </section>
+                  <TallyCard
+                    variant="default"
+                    pattern="ledger-grid"
+                    spotlight
+                    className="flex flex-col justify-between p-4"
+                  >
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="text-[12px] font-medium text-[#524E48]">
+                        Audit issues
+                      </span>
+                      <ShieldAlert
+                        className={`hidden h-3.5 w-3.5 sm:block ${
+                          summary.errorFlagCount > 0
+                            ? "text-[#C82829]"
+                            : "text-[#117A4B]"
+                        }`}
+                        strokeWidth={1.65}
+                      />
+                    </div>
+                    <div
+                      className={`my-2 font-mono text-[22px] font-semibold leading-none tracking-[-0.02em] tabular-nums sm:text-[26px] ${
+                        summary.errorFlagCount > 0
+                          ? "text-[#C82829]"
+                          : "text-[#117A4B]"
+                      }`}
+                    >
+                      {summary.errorFlagCount}
+                    </div>
+                    <div className="text-[11px] leading-4 text-[#7C766E]">
+                      {summary.warningFlagCount} warning
+                      {summary.warningFlagCount === 1 ? "" : "s"}
+                    </div>
+                  </TallyCard>
 
-          {/* Active FX Rates Strip: Daily Rate (ECB/Frankfurter) + Editable Agreed Rate */}
-          {(fxPairs.length > 0 || isRefreshingFx) && (
-            <TallyCard
-              variant="tinted"
-              pattern="ledger-grid"
-              className="px-4 py-3"
-              aria-label="Exchange rates"
-            >
-              <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <ArrowLeftRight
-                    className="h-3.5 w-3.5 text-[#0D5C46]"
-                    strokeWidth={1.75}
-                  />
-                  <span className="text-[12px] font-semibold text-[#141311]">
-                    FX rates ({targetCurrency})
-                  </span>
-                  <span className="text-[11px] text-[#7C766E]">
-                    Daily historical ECB rate vs optional agreed contract rate
-                  </span>
+                  <TallyCard
+                    variant="default"
+                    pattern="diagonal-weave"
+                    spotlight
+                    onClick={() => setActivePage("settings")}
+                    className="flex cursor-pointer flex-col justify-between p-4"
+                  >
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="text-[12px] font-medium text-[#524E48]">
+                        Policy
+                      </span>
+                      <ShieldCheck
+                        className={`hidden h-3.5 w-3.5 sm:block ${
+                          summary.policyViolationCount > 0
+                            ? "text-[#B45309]"
+                            : "text-[#0D5C46]"
+                        }`}
+                        strokeWidth={1.65}
+                      />
+                    </div>
+                    <div
+                      className={`my-2 font-mono text-[22px] font-semibold leading-none tracking-[-0.02em] tabular-nums sm:text-[26px] ${
+                        summary.policyViolationCount > 0
+                          ? "text-[#B45309]"
+                          : "text-[#141311]"
+                      }`}
+                    >
+                      {summary.policyViolationCount}
+                    </div>
+                    <div className="text-[11px] leading-4 text-[#0D5C46]">
+                      {!policy.enabled
+                        ? "Rules paused · Edit"
+                        : summary.policyViolationCount === 0
+                          ? "All compliant · Edit"
+                          : "Needs review · Edit"}
+                    </div>
+                  </TallyCard>
                 </div>
-                {isRefreshingFx && (
-                  <Badge variant="brand">
-                    <Loader2 className="h-3 w-3 animate-spin" strokeWidth={2} />
-                    Converting...
-                  </Badge>
+              </section>
+
+              {/* Batch Upload Dropzone */}
+              <ReceiptDropzone
+                onFilesSelected={handleFilesSelected}
+                onLoadSamples={handleLoadSamples}
+                onTestDuplicate={handleTestDuplicate}
+                hasReceipts={auditedReceipts.length > 0}
+                isBusy={isBusy}
+                jobs={jobs}
+                onDismissJob={handleDismissJob}
+              />
+
+              {/* Dashboard Sub-View Tabs (Ledger | Charts | Split costs) */}
+              <div className="space-y-4">
+                <div className="flex items-center justify-between gap-2">
+                  <SlidingTabs
+                    value={activeTab}
+                    onChange={setActiveTab}
+                    items={[
+                      {
+                        id: "ledger",
+                        label: "Ledger",
+                        icon: (
+                          <FileText className="h-3.5 w-3.5" strokeWidth={1.65} />
+                        ),
+                        badge: auditedReceipts.length,
+                      },
+                      {
+                        id: "charts",
+                        label: "Charts",
+                        icon: (
+                          <BarChart3
+                            className="h-3.5 w-3.5"
+                            strokeWidth={1.65}
+                          />
+                        ),
+                      },
+                      {
+                        id: "split",
+                        label: "Split costs",
+                        icon: (
+                          <Users className="h-3.5 w-3.5" strokeWidth={1.65} />
+                        ),
+                        badge: split.transfers.length,
+                      },
+                    ]}
+                  />
+
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => setActivePage("settings")}
+                    className="hidden text-[#524E48] hover:text-[#141311] sm:inline-flex"
+                  >
+                    <SlidersHorizontal
+                      className="h-3.5 w-3.5"
+                      strokeWidth={1.65}
+                    />
+                    FX &amp; Policy
+                  </Button>
+                </div>
+
+                {activeTab === "ledger" && (
+                  <LedgerTable
+                    receipts={auditedReceipts}
+                    targetCurrency={targetCurrency}
+                    selectedId={selectedId}
+                    isConvertingFx={isRefreshingFx}
+                    onSelect={openReceipt}
+                    onToggleExclude={handleToggleExclude}
+                    onDelete={requestDeleteReceipt}
+                  />
+                )}
+
+                {activeTab === "charts" && <SpendingCharts summary={summary} />}
+
+                {activeTab === "split" && (
+                  <SplitCostsPanel
+                    receipts={auditedReceipts}
+                    members={members}
+                    split={split}
+                    onAddMember={(name) => {
+                      if (members.includes(name)) return;
+                      setMembers((prev) => [...prev, name]);
+                    }}
+                    onRemoveMember={requestRemoveMember}
+                    onUpdateReceiptSplit={(receiptId, patch) =>
+                      handleUpdateField(receiptId, patch)
+                    }
+                  />
                 )}
               </div>
-
-              {isRefreshingFx ? (
-                <div className="flex items-center gap-2 rounded-lg border border-dashed border-[#0D5C46]/25 bg-white/80 px-3.5 py-2.5 font-mono text-[12px] text-[#0D5C46]">
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" strokeWidth={2} />
-                  Fetching historical daily FX rates for {targetCurrency}...
-                </div>
-              ) : (
-                <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
-                  {fxPairs.map((p) => {
-                    const isEditing = editingPair === p.pairKey;
-                    const hasAgreed = p.agreedRate !== null;
-                    return (
-                      <div
-                        key={p.pairKey}
-                        className="rounded-lg border border-[rgba(20,19,17,0.09)] bg-white/95 px-3 py-2.5 shadow-[0_1px_2px_rgba(20,19,17,0.03)]"
-                      >
-                        <div className="flex items-center justify-between gap-1.5">
-                          <span className="font-mono text-[12px] font-semibold text-[#141311]">
-                            {p.from} → {p.to}
-                          </span>
-                          <Badge
-                            variant={hasAgreed ? "warning" : "brand"}
-                            className="px-1.5 py-0 text-[10px]"
-                          >
-                            {hasAgreed ? "Agreed" : "Daily"}
-                          </Badge>
-                        </div>
-
-                        <div className="mt-1.5 space-y-1 font-mono text-[11px] tabular-nums">
-                          <div className="flex items-center justify-between gap-2 text-[#524E48]">
-                            <span className="text-[#7C766E]">Daily ({p.rateDate})</span>
-                            <span className="font-medium text-[#141311]">
-                              {p.dailyRate.toFixed(4)}
-                            </span>
-                          </div>
-
-                          {isEditing ? (
-                            <form
-                              onSubmit={(e) => {
-                                e.preventDefault();
-                                handleSaveAgreedRate(p.pairKey);
-                              }}
-                              className="mt-1.5 flex items-center gap-1"
-                            >
-                              <Input
-                                type="number"
-                                step="any"
-                                min="0"
-                                mono
-                                autoFocus
-                                value={pairDraft}
-                                onChange={(e) => setPairDraft(e.target.value)}
-                                placeholder={p.dailyRate.toFixed(4)}
-                                className="h-7 px-2 text-[11px]"
-                              />
-                              <Button
-                                type="submit"
-                                variant="brand"
-                                size="icon"
-                                className="h-7 w-7 shrink-0"
-                                aria-label="Save agreed rate"
-                              >
-                                <Check className="h-3.5 w-3.5" strokeWidth={2} />
-                              </Button>
-                              <Button
-                                type="button"
-                                variant="ghost"
-                                size="icon"
-                                onClick={() => setEditingPair(null)}
-                                className="h-7 w-7 shrink-0"
-                                aria-label="Cancel agreed rate"
-                              >
-                                <X className="h-3.5 w-3.5" strokeWidth={1.75} />
-                              </Button>
-                            </form>
-                          ) : (
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="text-[#7C766E]">Agreed</span>
-                              <div className="flex items-center gap-1.5">
-                                <span
-                                  className={
-                                    hasAgreed
-                                      ? "font-semibold text-[#B67B2A]"
-                                      : "text-[#7C766E]"
-                                  }
-                                >
-                                  {hasAgreed
-                                    ? p.agreedRate!.toFixed(4)
-                                    : "Using daily"}
-                                </span>
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setEditingPair(p.pairKey);
-                                    setPairDraft(
-                                      p.agreedRate
-                                        ? String(p.agreedRate)
-                                        : p.dailyRate.toFixed(4)
-                                    );
-                                  }}
-                                  title="Set agreed FX rate"
-                                  className="inline-flex h-5 w-5 cursor-pointer items-center justify-center rounded text-[#0D5C46] hover:bg-[#EBF6F2]"
-                                >
-                                  <Pencil className="h-3 w-3" strokeWidth={1.75} />
-                                </button>
-                                {hasAgreed && (
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      handleClearAgreedRate(p.pairKey)
-                                    }
-                                    title="Reset to daily rate"
-                                    className="inline-flex h-5 w-5 cursor-pointer items-center justify-center rounded text-[#7C766E] hover:bg-[#FEF2F2] hover:text-[#C82829]"
-                                  >
-                                    <X className="h-3 w-3" strokeWidth={1.75} />
-                                  </button>
-                                )}
-                              </div>
-                            </div>
-                          )}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </TallyCard>
+            </>
           )}
-
-          {/* Batch Upload Dropzone with Magic UI Border Beam when busy */}
-          <ReceiptDropzone
-            onFilesSelected={handleFilesSelected}
-            onLoadSamples={handleLoadSamples}
-            onTestDuplicate={handleTestDuplicate}
-            hasReceipts={auditedReceipts.length > 0}
-            isBusy={isBusy}
-            jobs={jobs}
-          />
-
-          {/* Full-Width Main Workspace (Details open in Mobile Drawer / Desktop Modal) */}
-          <div className="space-y-4">
-            <div className="flex items-center justify-between gap-2">
-              <SlidingTabs
-                value={activeTab}
-                onChange={setActiveTab}
-                items={[
-                  {
-                    id: "ledger",
-                    label: "Ledger",
-                    icon: <FileText className="h-3.5 w-3.5" strokeWidth={1.65} />,
-                    badge: auditedReceipts.length,
-                  },
-                  {
-                    id: "charts",
-                    label: "Charts",
-                    icon: (
-                      <BarChart3 className="h-3.5 w-3.5" strokeWidth={1.65} />
-                    ),
-                  },
-                  {
-                    id: "split",
-                    label: "Split costs",
-                    icon: <Users className="h-3.5 w-3.5" strokeWidth={1.65} />,
-                    badge: split.transfers.length,
-                  },
-                ]}
-              />
-
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                onClick={() => setQaOpen(true)}
-                className="hidden text-[#0D5C46] hover:bg-[#EBF6F2] hover:text-[#084736] sm:inline-flex"
-              >
-                <MessageSquareText className="h-3.5 w-3.5" strokeWidth={1.75} />
-                Ask Tally AI
-              </Button>
-            </div>
-
-            {activeTab === "ledger" && (
-              <LedgerTable
-                receipts={auditedReceipts}
-                targetCurrency={targetCurrency}
-                selectedId={selectedId}
-                isConvertingFx={isRefreshingFx}
-                onSelect={openReceipt}
-                onToggleExclude={handleToggleExclude}
-                onDelete={handleDeleteReceipt}
-              />
-            )}
-
-            {activeTab === "charts" && <SpendingCharts summary={summary} />}
-
-            {activeTab === "split" && (
-              <SplitCostsPanel
-                receipts={auditedReceipts}
-                members={members}
-                split={split}
-                onAddMember={(name) => {
-                  if (members.includes(name)) return;
-                  setMembers((prev) => [...prev, name]);
-                }}
-                onRemoveMember={(name) => {
-                  if (members.length <= 1) return;
-                  const nextMembers = members.filter((m) => m !== name);
-                  setMembers(nextMembers);
-                  setReceipts((prev) =>
-                    prev.map((r) => {
-                      const nextSplit = r.splitAmong.filter((m) => m !== name);
-                      return {
-                        ...r,
-                        paidBy: r.paidBy === name ? nextMembers[0] : r.paidBy,
-                        splitAmong:
-                          nextSplit.length > 0 ? nextSplit : [...nextMembers],
-                      };
-                    })
-                  );
-                }}
-                onUpdateReceiptSplit={(receiptId, patch) =>
-                  handleUpdateField(receiptId, patch)
-                }
-              />
-            )}
-          </div>
         </main>
       </div>
 
-      {/* Floating Tally AI Button (z-30, border beam when streaming) */}
+      {/* Floating Tally AI Button */}
       {!hideFab && (
         <button
           type="button"
@@ -1900,7 +1859,7 @@ export function TallybookApp() {
             onSelectReceipt={(id) => {
               openReceipt(id);
             }}
-            byokKey={byokKey}
+            byokKey=""
             isActive={qaOpen}
             resetKey={chatResetKey}
             onClose={() => setQaOpen(false)}
@@ -1909,8 +1868,7 @@ export function TallybookApp() {
         </div>
       </div>
 
-      {/* Responsive Receipt Details: Bottom Drawer on Mobile (<lg), Centered Modal on Desktop (>=lg)
-          Both with smooth Open AND Close animations! */}
+      {/* Responsive Receipt Details: Bottom Drawer on Mobile (<lg), Centered Modal on Desktop (>=lg) */}
       <AnimatedOverlay
         open={inspectorOpen && Boolean(selectedReceipt)}
         onClose={() => setInspectorOpen(false)}
@@ -1927,26 +1885,23 @@ export function TallybookApp() {
           onUpdateField={handleUpdateField}
           onJumpToReceipt={(id) => {
             setSelectedId(id);
+            setActivePage("dashboard");
             setActiveTab("ledger");
           }}
           onToggleExclude={handleToggleExclude}
-          onDelete={handleDeleteReceipt}
+          onDelete={requestDeleteReceipt}
           onClose={() => setInspectorOpen(false)}
         />
       </AnimatedOverlay>
 
-      {/* Policy & Key Modal (z-60) with Smooth Open & Close Animation */}
-      <PolicyModal
-        open={policyOpen}
-        targetCurrency={targetCurrency}
-        policy={policy}
-        byokKey={byokKey}
-        onChangePolicy={(next) => {
-          setPolicyCustomized(true);
-          setPolicy(next);
-        }}
-        onChangeByokKey={setByokKey}
-        onClose={() => setPolicyOpen(false)}
+      {/* Reusable Animated Confirmation Modal for ALL Destructive Actions (z-70) */}
+      <ConfirmModal
+        open={Boolean(confirmDialog)}
+        title={confirmDialog?.title || "Confirm action"}
+        description={confirmDialog?.description || ""}
+        confirmLabel={confirmDialog?.confirmLabel || "Confirm"}
+        onConfirm={() => confirmDialog?.onConfirm()}
+        onCancel={() => setConfirmDialog(null)}
       />
     </div>
   );

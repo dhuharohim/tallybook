@@ -119,14 +119,24 @@ export interface SpendingPolicy {
   maxMealAmount: number | null; // in target currency
   maxReceiptAmount: number | null; // in target currency
   blockAlcohol: boolean;
+  customFlagKeywords?: string[]; // user-defined restricted item/merchant keywords
   requireTaxAbove: number | null; // in target currency
 }
+
+export const DEFAULT_CUSTOM_FLAG_KEYWORDS = [
+  "minibar",
+  "spa",
+  "gift card",
+  "casino",
+  "tobacco",
+];
 
 export const DEFAULT_POLICY: SpendingPolicy = {
   enabled: true,
   maxMealAmount: 60,
   maxReceiptAmount: 500,
   blockAlcohol: true,
+  customFlagKeywords: [...DEFAULT_CUSTOM_FLAG_KEYWORDS],
   requireTaxAbove: null,
 };
 
@@ -152,6 +162,7 @@ export function defaultPolicyForCurrency(currency: string): SpendingPolicy {
     maxMealAmount: preset.meal,
     maxReceiptAmount: preset.receipt,
     blockAlcohol: true,
+    customFlagKeywords: [...DEFAULT_CUSTOM_FLAG_KEYWORDS],
     requireTaxAbove: null,
   };
 }

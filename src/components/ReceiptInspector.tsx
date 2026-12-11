@@ -633,10 +633,7 @@ export function ReceiptInspector({
                 type="button"
                 variant="danger"
                 size="sm"
-                onClick={() => {
-                  onDelete(receipt.id);
-                  onClose?.();
-                }}
+                onClick={() => onDelete(receipt.id)}
               >
                 <Trash2 className="h-3.5 w-3.5" strokeWidth={1.65} />
                 Delete

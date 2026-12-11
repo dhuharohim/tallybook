@@ -207,6 +207,33 @@ export function checkPolicyViolations(
     }
   }
 
+  const customKeywords = (policy.customFlagKeywords ?? [])
+    .map((k) => k.trim())
+    .filter((k) => k.length > 0);
+
+  if (customKeywords.length > 0) {
+    for (const kw of customKeywords) {
+      const escaped = kw.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const re = new RegExp(`(^|[^\\p{L}\\p{N}])${escaped}([^\\p{L}\\p{N}]|$)`, "iu");
+      const matchedItem = receipt.lineItems.find((item) =>
+        re.test(item.description)
+      );
+      const matchedMerchant =
+        !matchedItem && receipt.merchant && re.test(receipt.merchant);
+      if (matchedItem || matchedMerchant) {
+        flags.push({
+          id: `${receipt.id}-policy-kw-${kw.toLowerCase().replace(/\W+/g, "-")}`,
+          code: "POLICY_VIOLATION",
+          severity: "warning",
+          field: "lineItems",
+          message: matchedItem
+            ? `Custom policy rule "${kw}" flagged line item: "${matchedItem.description}".`
+            : `Custom policy rule "${kw}" flagged merchant: "${receipt.merchant}".`,
+        });
+      }
+    }
+  }
+
   if (
     policy.requireTaxAbove !== null &&
     converted !== null &&

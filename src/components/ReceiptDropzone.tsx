@@ -26,6 +26,7 @@ interface ReceiptDropzoneProps {
   hasReceipts: boolean;
   isBusy: boolean;
   jobs: ProcessingJob[];
+  onDismissJob?: (jobId: string) => void;
 }
 
 export function ReceiptDropzone({
@@ -35,6 +36,7 @@ export function ReceiptDropzone({
   hasReceipts,
   isBusy,
   jobs,
+  onDismissJob,
 }: ReceiptDropzoneProps) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [dragOver, setDragOver] = useState(false);
@@ -132,10 +134,10 @@ export function ReceiptDropzone({
               disabled={isBusy}
               onClick={onLoadSamples}
               className="h-9 px-3.5"
-              title="Loads 6 synthetic sample receipts across JPY, EUR PDF, IDR, USD, GBP mismatch, and blurry image"
+              title="Loads 25 synthetic sample receipts across 12+ currencies, PDFs, mismatches, policy triggers, and blurry image"
             >
               <FileStack className="h-3.5 w-3.5 text-[#524E48]" strokeWidth={1.65} />
-              Load 6 samples
+              Load 25 samples
             </Button>
 
             {hasReceipts && (
@@ -184,6 +186,15 @@ export function ReceiptDropzone({
                   {job.stage === "done" && (job.detail || "Ready")}
                   {job.stage === "error" && (job.detail || "Failed")}
                 </span>
+                {job.stage === "error" && onDismissJob && (
+                  <button
+                    type="button"
+                    onClick={() => onDismissJob(job.id)}
+                    className="ml-0.5 cursor-pointer text-[11px] font-medium text-[#C82829] hover:underline"
+                  >
+                    Dismiss
+                  </button>
+                )}
               </div>
             ))}
           </div>

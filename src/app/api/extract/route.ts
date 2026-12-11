@@ -70,7 +70,7 @@ CRITICAL GUARDRAILS:
 
 export async function POST(req: NextRequest) {
   const ip = getClientIp(req);
-  const rl = checkRateLimit(`extract:${ip}`, 45, 60_000);
+  const rl = checkRateLimit(`extract:${ip}`, 90, 60_000);
   if (!rl.allowed) {
     return NextResponse.json(
       { error: `Rate limit reached. Retry in ${rl.resetInSec}s.` },

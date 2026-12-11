@@ -21,7 +21,7 @@ import {
   Wrench,
   X,
 } from "lucide-react";
-import { Badge, Button, TallyMark } from "@/components/ui/primitives";
+import { Badge, Button, ConfirmModal, TallyMark } from "@/components/ui/primitives";
 import { formatMoney } from "@/lib/fx";
 import type { QaCitation, ReceiptRecord } from "@/lib/types";
 
@@ -381,6 +381,7 @@ export function SpendingQaPanel({
   const [input, setInput] = useState("");
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [mentionOpen, setMentionOpen] = useState(false);
+  const [confirmClearOpen, setConfirmClearOpen] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -543,7 +544,7 @@ export function SpendingQaPanel({
               variant="secondary"
               size="xs"
               disabled={isStreaming}
-              onClick={() => setMessages([])}
+              onClick={() => setConfirmClearOpen(true)}
             >
               <Trash2 className="h-3.5 w-3.5" strokeWidth={1.6} />
               Clear
@@ -577,8 +578,8 @@ export function SpendingQaPanel({
                 </p>
                 <p className="mt-1 text-[13px] leading-5 text-[#57534E]">
                   {receipts.length === 0
-                    ? "Upload receipts or click Load 6 samples, then ask about totals, flags, FX rates, or cost splits"
-                    : "Click any citation chip in an answer to inspect that receipt right next to this chat"}
+                    ? "Upload receipts or click Load 25 samples, then ask about totals, flags, FX rates, or cost splits"
+                    : "Click any citation chip in an answer to inspect that receipt"}
                 </p>
 
                 <div className="mt-4 flex flex-col gap-2">
@@ -864,6 +865,15 @@ export function SpendingQaPanel({
           </div>
         </form>
       </div>
+
+      <ConfirmModal
+        open={confirmClearOpen}
+        title="Clear conversation?"
+        description="This removes all messages from the current Tally AI chat session."
+        confirmLabel="Clear chat"
+        onConfirm={() => setMessages([])}
+        onCancel={() => setConfirmClearOpen(false)}
+      />
     </div>
   );
 }

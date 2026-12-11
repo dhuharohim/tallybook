@@ -48,7 +48,7 @@ export function SpendingCharts({ summary }: SpendingChartsProps) {
           No analytics data yet
         </p>
         <p className="mt-1 text-[13px] text-[#524E48]">
-          Upload receipts or load the 6 samples to inspect weekly cashflow and category allocation.
+          Upload receipts or load the 25 samples to inspect weekly cashflow and category allocation.
         </p>
       </TallyCard>
     );

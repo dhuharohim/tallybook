@@ -3,42 +3,150 @@
     "fileName": "01-tokyo-ramen-jpy.png",
     "url": "/samples/01-tokyo-ramen-jpy.png",
     "mimeType": "image/png",
-    "label": "Tokyo Ramen (Japanese, JPY)",
     "defaultPayer": "Alex"
   },
   {
     "fileName": "02-berlin-hotel-eur.pdf",
     "url": "/samples/02-berlin-hotel-eur.pdf",
     "mimeType": "application/pdf",
-    "label": "Berlin Hotel Invoice (German PDF, EUR)",
     "defaultPayer": "Alex"
   },
   {
     "fileName": "03-jakarta-kopi-idr.png",
     "url": "/samples/03-jakarta-kopi-idr.png",
     "mimeType": "image/png",
-    "label": "Jakarta Coffee & Lunch (Indonesian, IDR)",
     "defaultPayer": "Sam"
   },
   {
     "fileName": "04-sf-ride-usd.png",
     "url": "/samples/04-sf-ride-usd.png",
     "mimeType": "image/png",
-    "label": "San Francisco Airport Ride (English, USD)",
     "defaultPayer": "Sam"
   },
   {
     "fileName": "05-london-pub-mismatch-gbp.png",
     "url": "/samples/05-london-pub-mismatch-gbp.png",
     "mimeType": "image/png",
-    "label": "London Pub Dinner (GBP, math mismatch + alcohol)",
     "defaultPayer": "Jordan"
   },
   {
     "fileName": "06-blurry-cropped-receipt.jpg",
     "url": "/samples/06-blurry-cropped-receipt.jpg",
     "mimeType": "image/jpeg",
-    "label": "Blurry Cropped Receipt (unreadable test)",
     "defaultPayer": "Jordan"
+  },
+  {
+    "fileName": "07-singapore-grab-sgd.png",
+    "url": "/samples/07-singapore-grab-sgd.png",
+    "mimeType": "image/png",
+    "defaultPayer": "Alex"
+  },
+  {
+    "fileName": "08-bengaluru-coffee-inr.png",
+    "url": "/samples/08-bengaluru-coffee-inr.png",
+    "mimeType": "image/png",
+    "defaultPayer": "Sam"
+  },
+  {
+    "fileName": "09-paris-bistro-eur.png",
+    "url": "/samples/09-paris-bistro-eur.png",
+    "mimeType": "image/png",
+    "defaultPayer": "Jordan"
+  },
+  {
+    "fileName": "10-seoul-bbq-krw.png",
+    "url": "/samples/10-seoul-bbq-krw.png",
+    "mimeType": "image/png",
+    "defaultPayer": "Alex"
+  },
+  {
+    "fileName": "11-bangkok-hotel-thb.pdf",
+    "url": "/samples/11-bangkok-hotel-thb.pdf",
+    "mimeType": "application/pdf",
+    "defaultPayer": "Jordan"
+  },
+  {
+    "fileName": "12-sydney-cowork-aud.pdf",
+    "url": "/samples/12-sydney-cowork-aud.pdf",
+    "mimeType": "application/pdf",
+    "defaultPayer": "Sam"
+  },
+  {
+    "fileName": "13-toronto-cloud-cad.pdf",
+    "url": "/samples/13-toronto-cloud-cad.pdf",
+    "mimeType": "application/pdf",
+    "defaultPayer": "Alex"
+  },
+  {
+    "fileName": "14-zurich-train-chf.png",
+    "url": "/samples/14-zurich-train-chf.png",
+    "mimeType": "image/png",
+    "defaultPayer": "Jordan"
+  },
+  {
+    "fileName": "15-amsterdam-supplies-eur.png",
+    "url": "/samples/15-amsterdam-supplies-eur.png",
+    "mimeType": "image/png",
+    "defaultPayer": "Sam"
+  },
+  {
+    "fileName": "16-tokyo-shinkansen-jpy.png",
+    "url": "/samples/16-tokyo-shinkansen-jpy.png",
+    "mimeType": "image/png",
+    "defaultPayer": "Alex"
+  },
+  {
+    "fileName": "17-nyc-steakhouse-mismatch-usd.png",
+    "url": "/samples/17-nyc-steakhouse-mismatch-usd.png",
+    "mimeType": "image/png",
+    "defaultPayer": "Jordan"
+  },
+  {
+    "fileName": "18-jakarta-hotel-idr.pdf",
+    "url": "/samples/18-jakarta-hotel-idr.pdf",
+    "mimeType": "application/pdf",
+    "defaultPayer": "Sam"
+  },
+  {
+    "fileName": "19-mumbai-flight-inr.pdf",
+    "url": "/samples/19-mumbai-flight-inr.pdf",
+    "mimeType": "application/pdf",
+    "defaultPayer": "Alex"
+  },
+  {
+    "fileName": "20-london-tfl-gbp.png",
+    "url": "/samples/20-london-tfl-gbp.png",
+    "mimeType": "image/png",
+    "defaultPayer": "Sam"
+  },
+  {
+    "fileName": "21-bali-roastery-idr.png",
+    "url": "/samples/21-bali-roastery-idr.png",
+    "mimeType": "image/png",
+    "defaultPayer": "Sam"
+  },
+  {
+    "fileName": "22-sf-saas-usd.pdf",
+    "url": "/samples/22-sf-saas-usd.pdf",
+    "mimeType": "application/pdf",
+    "defaultPayer": "Jordan"
+  },
+  {
+    "fileName": "23-munich-bakery-eur.png",
+    "url": "/samples/23-munich-bakery-eur.png",
+    "mimeType": "image/png",
+    "defaultPayer": "Alex"
+  },
+  {
+    "fileName": "24-singapore-stationery-sgd.png",
+    "url": "/samples/24-singapore-stationery-sgd.png",
+    "mimeType": "image/png",
+    "defaultPayer": "Jordan"
+  },
+  {
+    "fileName": "25-seoul-ktx-krw.png",
+    "url": "/samples/25-seoul-ktx-krw.png",
+    "mimeType": "image/png",
+    "defaultPayer": "Alex"
   }
 ]

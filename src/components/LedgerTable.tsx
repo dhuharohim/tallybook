@@ -1,8 +1,22 @@
 "use client";
 
-import { useState } from "react";
-import { ChevronRight, EyeOff, Loader2, Receipt, Search, Trash2 } from "lucide-react";
-import { Badge, Button, Input, TallyCard } from "@/components/ui/primitives";
+import { useEffect, useState } from "react";
+import {
+  ChevronLeft,
+  ChevronRight,
+  EyeOff,
+  Loader2,
+  Receipt,
+  Search,
+  Trash2,
+} from "lucide-react";
+import {
+  Badge,
+  Button,
+  Input,
+  Select,
+  TallyCard,
+} from "@/components/ui/primitives";
 import { formatMoney } from "@/lib/fx";
 import { formatFlagLabel } from "@/lib/labels";
 import type { ReceiptRecord } from "@/lib/types";
@@ -76,6 +90,8 @@ export function LedgerTable({
 }: LedgerTableProps) {
   const [filter, setFilter] = useState<LedgerFilter>("all");
   const [search, setSearch] = useState("");
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState<number>(10);
 
   const filtered = receipts.filter((r) => {
     if (filter === "flagged" && r.flags.length === 0) return false;
@@ -106,6 +122,19 @@ export function LedgerTable({
     }
     return true;
   });
+
+  const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
+  const safePage = Math.min(page, totalPages);
+  const startIdx = (safePage - 1) * pageSize;
+  const paginated = filtered.slice(startIdx, startIdx + pageSize);
+
+  useEffect(() => {
+    setPage(1);
+  }, [filter, search, pageSize]);
+
+  useEffect(() => {
+    if (page > totalPages) setPage(totalPages);
+  }, [page, totalPages]);
 
   const filterChips: Array<{ id: LedgerFilter; label: string; count: number }> = [
     { id: "all", label: "All", count: receipts.length },
@@ -198,7 +227,7 @@ export function LedgerTable({
           </p>
           <p className="mx-auto mt-1 max-w-md text-[13px] text-[#524E48]">
             {receipts.length === 0
-              ? "Upload receipt photos or PDFs above, or click Load 6 samples to test multilingual extraction, historical FX, and audit checks."
+              ? "Upload receipt photos or PDFs above, or click Load 25 samples to test multilingual extraction, historical FX, and audit checks."
               : "Switch back to All or clear your search query to inspect every receipt."}
           </p>
         </div>
@@ -206,7 +235,7 @@ export function LedgerTable({
         <>
           {/* Mobile Stacked Receipt List (< md) */}
           <div className="divide-y divide-[rgba(20,19,17,0.08)] bg-white/85 md:hidden">
-            {filtered.map((r) => {
+            {paginated.map((r) => {
               const isSelected = r.id === selectedId;
               return (
                 <div
@@ -320,7 +349,7 @@ export function LedgerTable({
                 </tr>
               </thead>
               <tbody className="divide-y divide-[rgba(20,19,17,0.07)] text-[13px]">
-                {filtered.map((r) => {
+                {paginated.map((r) => {
                   const isSelected = r.id === selectedId;
                   return (
                     <tr
@@ -497,6 +526,96 @@ export function LedgerTable({
                 })}
               </tbody>
             </table>
+          </div>
+
+          {/* Pagination & Rows-Per-Page Footer */}
+          <div className="flex flex-col gap-3 border-t border-[rgba(20,19,17,0.08)] bg-[#FAF8F4]/90 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex flex-wrap items-center gap-3 text-[12px] text-[#524E48]">
+              <span className="font-mono tabular-nums">
+                Showing{" "}
+                <strong className="font-semibold text-[#141311]">
+                  {startIdx + 1}–{Math.min(startIdx + pageSize, filtered.length)}
+                </strong>{" "}
+                of{" "}
+                <strong className="font-semibold text-[#141311]">
+                  {filtered.length}
+                </strong>
+              </span>
+
+              <div className="w-[126px]">
+                <Select
+                  prefixLabel="Show"
+                  mono
+                  aria-label="Rows per page"
+                  value={String(pageSize)}
+                  onChange={(e) => setPageSize(Number(e.target.value))}
+                  className="h-8"
+                >
+                  {[5, 10, 25, 50].map((n) => (
+                    <option key={n} value={n}>
+                      {n}
+                    </option>
+                  ))}
+                </Select>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between gap-1.5 sm:justify-end">
+              <Button
+                type="button"
+                variant="secondary"
+                size="xs"
+                disabled={safePage <= 1}
+                onClick={() => setPage((p) => Math.max(1, p - 1))}
+              >
+                <ChevronLeft className="h-3.5 w-3.5" strokeWidth={1.75} />
+                Prev
+              </Button>
+
+              <div className="flex items-center gap-1">
+                {Array.from({ length: totalPages }, (_, i) => i + 1)
+                  .filter(
+                    (p) =>
+                      p === 1 ||
+                      p === totalPages ||
+                      Math.abs(p - safePage) <= 1
+                  )
+                  .map((p, idx, arr) => {
+                    const showEllipsis = idx > 0 && p - arr[idx - 1] > 1;
+                    return (
+                      <span key={p} className="inline-flex items-center gap-1">
+                        {showEllipsis && (
+                          <span className="px-1 font-mono text-[11px] text-[#7C766E]">
+                            …
+                          </span>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => setPage(p)}
+                          className={`inline-flex h-7 min-w-[28px] cursor-pointer items-center justify-center rounded-md border px-2 font-mono text-[12px] tabular-nums transition-colors ${
+                            p === safePage
+                              ? "border-[#0D5C46] bg-[#0D5C46] font-semibold text-white"
+                              : "border-[rgba(20,19,17,0.1)] bg-white text-[#524E48] hover:border-[rgba(20,19,17,0.2)] hover:text-[#141311]"
+                          }`}
+                        >
+                          {p}
+                        </button>
+                      </span>
+                    );
+                  })}
+              </div>
+
+              <Button
+                type="button"
+                variant="secondary"
+                size="xs"
+                disabled={safePage >= totalPages}
+                onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+              >
+                Next
+                <ChevronRight className="h-3.5 w-3.5" strokeWidth={1.75} />
+              </Button>
+            </div>
           </div>
         </>
       )}

@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { ChevronsUpDown } from "lucide-react";
+import { AlertTriangle, ChevronsUpDown } from "lucide-react";
 
 export function cn(...classes: Array<string | false | null | undefined>): string {
   return classes.filter(Boolean).join(" ");
@@ -766,5 +766,84 @@ export function AnimatedCurrencyValue({
     <span className={cn("font-mono tabular-nums", className)}>
       {formatter(display)}
     </span>
+  );
+}
+
+/**
+ * Reusable Confirmation Modal with smooth Open & Close animation for destructive actions
+ */
+export function ConfirmModal({
+  open,
+  title,
+  description,
+  confirmLabel = "Delete",
+  cancelLabel = "Cancel",
+  destructive = true,
+  onConfirm,
+  onCancel,
+}: {
+  open: boolean;
+  title: string;
+  description: string;
+  confirmLabel?: string;
+  cancelLabel?: string;
+  destructive?: boolean;
+  onConfirm: () => void;
+  onCancel: () => void;
+}) {
+  return (
+    <AnimatedOverlay
+      open={open}
+      onClose={onCancel}
+      ariaLabel={title}
+      zIndexClass="z-[70]"
+      variant="modal"
+      panelClassName="w-full max-w-sm overflow-hidden rounded-t-2xl border border-[rgba(20,19,17,0.14)] bg-white shadow-[0_24px_56px_rgba(20,19,17,0.24)] sm:rounded-2xl"
+    >
+      <div className="p-5">
+        <div className="flex items-start gap-3">
+          <span
+            className={cn(
+              "mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border",
+              destructive
+                ? "border-[#C82829]/20 bg-[#FEF2F2] text-[#C82829]"
+                : "border-[#0D5C46]/20 bg-[#EBF6F2] text-[#0D5C46]"
+            )}
+          >
+            <AlertTriangle className="h-4 w-4" strokeWidth={1.75} />
+          </span>
+          <div className="min-w-0">
+            <h3 className="text-[15px] font-semibold tracking-[-0.01em] text-[#141311]">
+              {title}
+            </h3>
+            <p className="mt-1.5 text-[13px] leading-5 text-[#524E48]">
+              {description}
+            </p>
+          </div>
+        </div>
+      </div>
+
+      <div className="flex items-center justify-end gap-2 border-t border-[rgba(20,19,17,0.08)] bg-[#FAF8F4] px-5 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+        <Button type="button" variant="secondary" size="sm" onClick={onCancel}>
+          {cancelLabel}
+        </Button>
+        <Button
+          type="button"
+          variant={destructive ? "danger" : "brand"}
+          size="sm"
+          onClick={() => {
+            onConfirm();
+            onCancel();
+          }}
+          className={
+            destructive
+              ? "border-[#C82829] bg-[#C82829] text-white hover:border-[#A61B1B] hover:bg-[#A61B1B]"
+              : ""
+          }
+        >
+          {confirmLabel}
+        </Button>
+      </div>
+    </AnimatedOverlay>
   );
 }

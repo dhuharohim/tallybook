@@ -338,6 +338,29 @@ describe("Cost splitting, analytics, and CSV export reconciliation", () => {
     expect(audited.flags.some((f) => f.code === "POLICY_VIOLATION")).toBe(false);
   });
 
+  it("flags user-defined custom policy keywords across line items and merchants", () => {
+    const hotelReceipt = makeReceipt({
+      id: "R-11",
+      merchant: "Sukhumvit Suites Hotel",
+      category: "Lodging",
+      total: 135,
+      tax: null,
+      lineItems: [
+        { description: "Deluxe Room", quantity: 1, amount: 120 },
+        { description: "Hotel Minibar Snacks", quantity: 1, amount: 15 },
+      ],
+    });
+    const customPolicy = {
+      ...DEFAULT_POLICY,
+      blockAlcohol: false,
+      customFlagKeywords: ["minibar", "gift card"],
+    };
+    const [audited] = auditAllReceipts([hotelReceipt], customPolicy, "USD");
+    const policyFlag = audited.flags.find((f) => f.code === "POLICY_VIOLATION");
+    expect(policyFlag).toBeDefined();
+    expect(policyFlag?.message).toContain("minibar");
+  });
+
   it("parses month filters like 'March 2025' and rejects invalid month strings", () => {
     const rMar = makeReceipt({ id: "R-01", date: "2025-03-11" });
     const rApr = makeReceipt({ id: "R-02", fileHash: "h2", date: "2025-04-02" });
