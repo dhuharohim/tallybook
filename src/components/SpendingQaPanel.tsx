@@ -15,6 +15,8 @@ import {
   ChevronRight,
   Copy,
   Loader2,
+  Maximize2,
+  Minimize2,
   RefreshCw,
   Square,
   Trash2,
@@ -33,6 +35,8 @@ interface SpendingQaPanelProps {
   byokKey: string;
   isActive: boolean;
   resetKey?: number;
+  isExpanded?: boolean;
+  onToggleExpand?: () => void;
   onClose?: () => void;
   onStreamingChange?: (streaming: boolean) => void;
 }
@@ -375,6 +379,8 @@ export function SpendingQaPanel({
   byokKey,
   isActive,
   resetKey = 0,
+  isExpanded = false,
+  onToggleExpand,
   onClose,
   onStreamingChange,
 }: SpendingQaPanelProps) {
@@ -548,6 +554,22 @@ export function SpendingQaPanel({
             >
               <Trash2 className="h-3.5 w-3.5" strokeWidth={1.6} />
               Clear
+            </Button>
+          )}
+          {onToggleExpand && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              onClick={onToggleExpand}
+              aria-label={isExpanded ? "Restore chat size" : "Expand chat"}
+              className="hidden h-8 w-8 lg:inline-flex"
+            >
+              {isExpanded ? (
+                <Minimize2 className="h-3.5 w-3.5" strokeWidth={1.7} />
+              ) : (
+                <Maximize2 className="h-3.5 w-3.5" strokeWidth={1.7} />
+              )}
             </Button>
           )}
           {onClose && (

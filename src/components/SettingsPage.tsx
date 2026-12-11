@@ -11,18 +11,14 @@ import {
   Tag,
   X,
 } from "lucide-react";
+import { CurrencyPicker } from "@/components/ui/CurrencyPicker";
 import {
   Badge,
   Button,
   Input,
-  Select,
   TallyCard,
 } from "@/components/ui/primitives";
-import {
-  SUPPORTED_TARGET_CURRENCIES,
-  type ReceiptRecord,
-  type SpendingPolicy,
-} from "@/lib/types";
+import { type ReceiptRecord, type SpendingPolicy } from "@/lib/types";
 
 export interface ActiveFxPair {
   pairKey: string;
@@ -56,21 +52,6 @@ const PRESET_KEYWORDS = [
   "first class",
   "lounge",
   "entertainment",
-];
-
-const EXTRA_SOURCE_CURRENCIES = [
-  "USD",
-  "EUR",
-  "GBP",
-  "JPY",
-  "IDR",
-  "INR",
-  "SGD",
-  "AUD",
-  "CAD",
-  "KRW",
-  "THB",
-  "CHF",
 ];
 
 function parseNonNegative(raw: string): number | null {
@@ -189,19 +170,14 @@ export function SettingsPage({
                 Converting...
               </Badge>
             )}
-            <div className="w-36">
-              <Select
-                prefixLabel="Base"
-                mono
+            <div className="w-52">
+              <CurrencyPicker
                 value={targetCurrency}
-                onChange={(e) => onChangeCurrency(e.target.value)}
-              >
-                {SUPPORTED_TARGET_CURRENCIES.map((code) => (
-                  <option key={code} value={code}>
-                    {code}
-                  </option>
-                ))}
-              </Select>
+                onChange={onChangeCurrency}
+                loading={isRefreshingFx}
+                align="right"
+                ariaLabel="Base report currency"
+              />
             </div>
           </div>
         </div>
@@ -358,23 +334,16 @@ export function SettingsPage({
             onSubmit={handleAddCustomPair}
             className="mt-4 flex flex-wrap items-end gap-2.5 rounded-xl border border-[rgba(20,19,17,0.08)] bg-[#FAF8F4] p-3.5"
           >
-            <div className="w-32">
+            <div className="w-44">
               <label className="mb-1 block text-[11px] font-medium text-[#524E48]">
                 Source currency
               </label>
-              <Select
-                mono
+              <CurrencyPicker
                 value={newPairFrom}
-                onChange={(e) => setNewPairFrom(e.target.value)}
-              >
-                {EXTRA_SOURCE_CURRENCIES.filter(
-                  (c) => c !== targetCurrency.toUpperCase()
-                ).map((code) => (
-                  <option key={code} value={code}>
-                    {code}
-                  </option>
-                ))}
-              </Select>
+                onChange={setNewPairFrom}
+                excludeCodes={[targetCurrency]}
+                ariaLabel="Source currency"
+              />
             </div>
             <div className="min-w-[180px] flex-1">
               <label className="mb-1 block text-[11px] font-medium text-[#524E48]">

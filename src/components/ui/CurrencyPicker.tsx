@@ -1,0 +1,301 @@
+"use client";
+
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Check, ChevronsUpDown, Loader2, Search, X } from "lucide-react";
+import { getCurrencyMeta, WORLD_CURRENCIES } from "@/lib/currencies";
+import { cn } from "./primitives";
+
+interface CurrencyPickerProps {
+  value: string | null;
+  onChange: (code: string) => void;
+  excludeCodes?: string[];
+  loading?: boolean;
+  compact?: boolean;
+  align?: "left" | "right";
+  direction?: "up" | "down";
+  placeholder?: string;
+  invalid?: boolean;
+  ariaLabel?: string;
+  className?: string;
+}
+
+export function CurrencyPicker({
+  value,
+  onChange,
+  excludeCodes = [],
+  loading = false,
+  compact = false,
+  align = "left",
+  direction = "down",
+  placeholder = "Select currency",
+  invalid = false,
+  ariaLabel = "Select currency",
+  className,
+}: CurrencyPickerProps) {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const containerRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  const selected = getCurrencyMeta(value);
+  const excludedSet = useMemo(
+    () => new Set(excludeCodes.map((c) => c.toUpperCase())),
+    [excludeCodes]
+  );
+
+  const available = useMemo(
+    () => WORLD_CURRENCIES.filter((c) => !excludedSet.has(c.code)),
+    [excludedSet]
+  );
+
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return available;
+    return available.filter(
+      (c) =>
+        c.code.toLowerCase().includes(q) ||
+        c.name.toLowerCase().includes(q) ||
+        c.symbol.toLowerCase().includes(q)
+    );
+  }, [available, query]);
+
+  const popularList = useMemo(
+    () => (query.trim() ? [] : filtered.filter((c) => c.popular)),
+    [filtered, query]
+  );
+  const otherList = useMemo(
+    () => (query.trim() ? filtered : filtered.filter((c) => !c.popular)),
+    [filtered, query]
+  );
+
+  useEffect(() => {
+    if (!open) return;
+    const t = setTimeout(() => inputRef.current?.focus(), 20);
+    const onOutside = (e: MouseEvent) => {
+      if (
+        containerRef.current &&
+        !containerRef.current.contains(e.target as Node)
+      ) {
+        setOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false);
+    };
+    document.addEventListener("mousedown", onOutside);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      clearTimeout(t);
+      document.removeEventListener("mousedown", onOutside);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+
+  const handleSelect = (code: string) => {
+    onChange(code);
+    setOpen(false);
+    setQuery("");
+  };
+
+  return (
+    <div ref={containerRef} className={cn("relative", className)}>
+      <button
+        type="button"
+        aria-label={ariaLabel}
+        aria-expanded={open}
+        aria-haspopup="listbox"
+        onClick={() => setOpen((v) => !v)}
+        className={cn(
+          "flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg border bg-white text-left shadow-[0_1px_2px_rgba(20,19,17,0.03)] transition-[border-color,box-shadow,background-color] duration-150 focus-visible:outline-none",
+          compact ? "h-9 px-2.5 text-[12px]" : "h-10 px-3 text-[13px] sm:h-9",
+          invalid
+            ? "border-[#C82829]/45 bg-[#FEF2F2]/40 focus-visible:border-[#C82829] focus-visible:ring-[3px] focus-visible:ring-[#C82829]/12"
+            : open
+              ? "border-[#0D5C46] ring-[3px] ring-[#0D5C46]/12"
+              : "border-[rgba(20,19,17,0.14)] hover:border-[rgba(20,19,17,0.24)] hover:bg-[#FAF8F4]"
+        )}
+      >
+        <span className="flex min-w-0 items-center gap-2">
+          {loading ? (
+            <Loader2
+              className="h-3.5 w-3.5 shrink-0 animate-spin text-[#0D5C46]"
+              strokeWidth={2}
+            />
+          ) : selected ? (
+            <span className="shrink-0 text-[15px] leading-none">
+              {selected.flag}
+            </span>
+          ) : null}
+          {selected ? (
+            <span className="flex min-w-0 items-baseline gap-1.5">
+              <span className="font-mono font-semibold text-[#141311]">
+                {selected.code}
+              </span>
+              {!compact && (
+                <span className="truncate text-[12px] text-[#7C766E]">
+                  {selected.name}
+                </span>
+              )}
+            </span>
+          ) : value ? (
+            <span className="font-mono font-semibold text-[#141311]">
+              {value.toUpperCase()}
+            </span>
+          ) : (
+            <span className="truncate text-[#7C766E]">{placeholder}</span>
+          )}
+        </span>
+
+        <ChevronsUpDown
+          className="h-3.5 w-3.5 shrink-0 text-[#7C766E]"
+          strokeWidth={1.75}
+        />
+      </button>
+
+      {/* Animated Searchable Combobox Popover */}
+      <div
+        className={cn(
+          "absolute z-50 w-[280px] overflow-hidden rounded-xl border border-[rgba(20,19,17,0.14)] bg-white shadow-[0_14px_36px_rgba(20,19,17,0.18)] transition-[opacity,transform,visibility] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]",
+          align === "right" ? "right-0" : "left-0",
+          direction === "up"
+            ? "bottom-full mb-1.5 origin-bottom"
+            : "top-full mt-1.5 origin-top",
+          open
+            ? "pointer-events-auto visible translate-y-0 scale-100 opacity-100"
+            : direction === "up"
+              ? "pointer-events-none invisible translate-y-1 scale-[0.98] opacity-0"
+              : "pointer-events-none invisible -translate-y-1 scale-[0.98] opacity-0"
+        )}
+      >
+        <div className="flex items-center gap-2 border-b border-[rgba(20,19,17,0.08)] bg-[#FAF8F4] px-3 py-2">
+          <Search className="h-3.5 w-3.5 shrink-0 text-[#7C766E]" strokeWidth={1.75} />
+          <input
+            ref={inputRef}
+            type="text"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && filtered.length > 0) {
+                e.preventDefault();
+                handleSelect(filtered[0].code);
+              }
+            }}
+            placeholder="Search 150+ currencies (USD, Rupiah...)"
+            className="h-7 w-full bg-transparent text-[13px] text-[#141311] placeholder:text-[#7C766E] focus:outline-none"
+          />
+          {query && (
+            <button
+              type="button"
+              onClick={() => setQuery("")}
+              className="cursor-pointer text-[#7C766E] hover:text-[#141311]"
+              aria-label="Clear search"
+            >
+              <X className="h-3.5 w-3.5" strokeWidth={1.75} />
+            </button>
+          )}
+        </div>
+
+        <div
+          role="listbox"
+          className="max-h-[260px] overflow-y-auto p-1.5 text-[12px]"
+        >
+          {filtered.length === 0 ? (
+            <div className="px-3 py-6 text-center text-[#7C766E]">
+              No currency matching &ldquo;{query}&rdquo;
+            </div>
+          ) : (
+            <>
+              {popularList.length > 0 && (
+                <div className="mb-1.5">
+                  <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-[0.04em] text-[#7C766E]">
+                    Popular
+                  </div>
+                  {popularList.map((c) => {
+                    const isSelected = c.code === value?.toUpperCase();
+                    return (
+                      <button
+                        key={c.code}
+                        type="button"
+                        role="option"
+                        aria-selected={isSelected}
+                        onClick={() => handleSelect(c.code)}
+                        className={cn(
+                          "flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left transition-colors",
+                          isSelected
+                            ? "bg-[#EBF6F2] text-[#0D5C46]"
+                            : "text-[#141311] hover:bg-[#FAF8F4]"
+                        )}
+                      >
+                        <span className="flex min-w-0 items-center gap-2">
+                          <span className="text-[15px] leading-none">
+                            {c.flag}
+                          </span>
+                          <span className="font-mono font-semibold">
+                            {c.code}
+                          </span>
+                          <span className="truncate text-[#524E48]">
+                            {c.name}
+                          </span>
+                        </span>
+                        <span className="flex shrink-0 items-center gap-1.5">
+                          <span className="font-mono text-[11px] text-[#7C766E]">
+                            {c.symbol}
+                          </span>
+                          {isSelected && (
+                            <Check className="h-3.5 w-3.5 text-[#0D5C46]" strokeWidth={2} />
+                          )}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              <div>
+                {popularList.length > 0 && (
+                  <div className="border-t border-[rgba(20,19,17,0.06)] px-2 pt-2 pb-1 text-[10px] font-semibold uppercase tracking-[0.04em] text-[#7C766E]">
+                    All world currencies ({otherList.length})
+                  </div>
+                )}
+                {otherList.map((c) => {
+                  const isSelected = c.code === value?.toUpperCase();
+                  return (
+                    <button
+                      key={c.code}
+                      type="button"
+                      role="option"
+                      aria-selected={isSelected}
+                      onClick={() => handleSelect(c.code)}
+                      className={cn(
+                        "flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left transition-colors",
+                        isSelected
+                          ? "bg-[#EBF6F2] text-[#0D5C46]"
+                          : "text-[#141311] hover:bg-[#FAF8F4]"
+                      )}
+                    >
+                      <span className="flex min-w-0 items-center gap-2">
+                        <span className="text-[15px] leading-none">
+                          {c.flag}
+                        </span>
+                        <span className="font-mono font-semibold">{c.code}</span>
+                        <span className="truncate text-[#524E48]">{c.name}</span>
+                      </span>
+                      <span className="flex shrink-0 items-center gap-1.5">
+                        <span className="font-mono text-[11px] text-[#7C766E]">
+                          {c.symbol}
+                        </span>
+                        {isSelected && (
+                          <Check className="h-3.5 w-3.5 text-[#0D5C46]" strokeWidth={2} />
+                        )}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   Check,
   EyeOff,
@@ -8,9 +8,12 @@ import {
   Maximize2,
   Minimize2,
   Plus,
+  RotateCcw,
+  Save,
   Trash2,
   X,
 } from "lucide-react";
+import { CurrencyPicker } from "@/components/ui/CurrencyPicker";
 import {
   Badge,
   Button,
@@ -33,16 +36,40 @@ interface ReceiptInspectorProps {
   targetCurrency: string;
   members: string[];
   isUpdatingFx: boolean;
-  onUpdateField: (
+  onSaveReceipt: (
     receiptId: string,
     patch: Partial<ReceiptRecord>,
-    editedField?: string,
-    needsFxRefresh?: boolean
+    editedFields: string[],
+    needsFxRefresh: boolean
   ) => void;
   onJumpToReceipt: (id: string) => void;
   onToggleExclude?: (id: string) => void;
   onDelete?: (id: string) => void;
   onClose?: () => void;
+}
+
+interface ReceiptDraft {
+  merchant: string;
+  date: string;
+  category: string;
+  total: string;
+  currency: string;
+  tax: string;
+  paidBy: string;
+  lineItems: LineItem[];
+}
+
+function buildDraft(r: ReceiptRecord): ReceiptDraft {
+  return {
+    merchant: r.merchant ?? "",
+    date: r.date ?? "",
+    category: r.category ?? "",
+    total: r.total !== null ? String(r.total) : "",
+    currency: r.currency ?? "",
+    tax: r.tax !== null ? String(r.tax) : "",
+    paidBy: r.paidBy,
+    lineItems: r.lineItems.map((li) => ({ ...li })),
+  };
 }
 
 function ConfidenceMeta({
@@ -89,51 +116,146 @@ export function ReceiptInspector({
   targetCurrency,
   members,
   isUpdatingFx,
-  onUpdateField,
+  onSaveReceipt,
   onJumpToReceipt,
   onToggleExclude,
   onDelete,
   onClose,
 }: ReceiptInspectorProps) {
   const [zoomed, setZoomed] = useState(false);
+  const [draft, setDraft] = useState<ReceiptDraft | null>(
+    receipt ? buildDraft(receipt) : null
+  );
+  const [savedFlash, setSavedFlash] = useState(false);
 
-  if (!receipt) return null;
+  // Sync draft when switching to a different receipt
+  useEffect(() => {
+    if (receipt) {
+      setDraft(buildDraft(receipt));
+      setSavedFlash(false);
+    } else {
+      setDraft(null);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [receipt?.id]);
+
+  const isDirty = useMemo(() => {
+    if (!receipt || !draft) return false;
+    const orig = buildDraft(receipt);
+    return (
+      draft.merchant !== orig.merchant ||
+      draft.date !== orig.date ||
+      draft.category !== orig.category ||
+      draft.total !== orig.total ||
+      draft.currency !== orig.currency ||
+      draft.tax !== orig.tax ||
+      draft.paidBy !== orig.paidBy ||
+      JSON.stringify(draft.lineItems) !== JSON.stringify(orig.lineItems)
+    );
+  }, [receipt, draft]);
+
+  if (!receipt || !draft) return null;
 
   const isEdited = (key: string) => receipt.userEditedFields.includes(key);
   const lineMath = computeExpectedLineTotal(receipt);
-  const lineSum = receipt.lineItems.reduce(
+  const lineSum = draft.lineItems.reduce(
     (s, item) => s + (typeof item.amount === "number" ? item.amount : 0),
     0
   );
 
   const handleLineItemChange = (idx: number, patch: Partial<LineItem>) => {
-    const next = receipt.lineItems.map((item, i) =>
-      i === idx ? { ...item, ...patch } : item
+    setDraft((prev) =>
+      prev
+        ? {
+            ...prev,
+            lineItems: prev.lineItems.map((item, i) =>
+              i === idx ? { ...item, ...patch } : item
+            ),
+          }
+        : prev
     );
-    onUpdateField(receipt.id, { lineItems: next }, "lineItems", false);
   };
 
   const handleAddLineItem = () => {
-    onUpdateField(
-      receipt.id,
-      {
-        lineItems: [
-          ...receipt.lineItems,
-          { description: "New item", quantity: 1, amount: 0 },
-        ],
-      },
-      "lineItems",
-      false
+    setDraft((prev) =>
+      prev
+        ? {
+            ...prev,
+            lineItems: [
+              ...prev.lineItems,
+              { description: "New item", quantity: 1, amount: 0 },
+            ],
+          }
+        : prev
     );
   };
 
   const handleRemoveLineItem = (idx: number) => {
-    onUpdateField(
-      receipt.id,
-      { lineItems: receipt.lineItems.filter((_, i) => i !== idx) },
-      "lineItems",
-      false
+    setDraft((prev) =>
+      prev
+        ? {
+            ...prev,
+            lineItems: prev.lineItems.filter((_, i) => i !== idx),
+          }
+        : prev
     );
+  };
+
+  const handleSave = () => {
+    const orig = buildDraft(receipt);
+    const editedFields: string[] = [];
+
+    const nextMerchant = draft.merchant.trim() || null;
+    const nextDate = draft.date.trim() || null;
+    const nextCategory = (draft.category || null) as ExpenseCategory | null;
+    const parsedTotal = draft.total.trim() === "" ? null : Number(draft.total);
+    const nextTotal =
+      parsedTotal !== null && Number.isFinite(parsedTotal) ? parsedTotal : null;
+    const nextCurrency = draft.currency.trim().toUpperCase() || null;
+    const parsedTax = draft.tax.trim() === "" ? null : Number(draft.tax);
+    const nextTax =
+      parsedTax !== null && Number.isFinite(parsedTax) ? parsedTax : null;
+
+    if (draft.merchant !== orig.merchant) editedFields.push("merchant");
+    if (draft.date !== orig.date) editedFields.push("date");
+    if (draft.category !== orig.category) editedFields.push("category");
+    if (draft.total !== orig.total) editedFields.push("total");
+    if (draft.currency !== orig.currency) editedFields.push("currency");
+    if (draft.tax !== orig.tax) editedFields.push("tax");
+    if (JSON.stringify(draft.lineItems) !== JSON.stringify(orig.lineItems)) {
+      editedFields.push("lineItems");
+    }
+
+    const needsFxRefresh =
+      draft.date !== orig.date ||
+      draft.total !== orig.total ||
+      draft.currency !== orig.currency ||
+      draft.tax !== orig.tax;
+
+    onSaveReceipt(
+      receipt.id,
+      {
+        merchant: nextMerchant,
+        date: nextDate,
+        category: nextCategory,
+        total: nextTotal,
+        currency: nextCurrency,
+        tax: nextTax,
+        paidBy: draft.paidBy,
+        lineItems: draft.lineItems,
+        isReadable:
+          nextMerchant !== null && nextTotal !== null ? true : receipt.isReadable,
+      },
+      editedFields,
+      needsFxRefresh
+    );
+
+    setSavedFlash(true);
+    setTimeout(() => setSavedFlash(false), 1800);
+  };
+
+  const handleDiscard = () => {
+    setDraft(buildDraft(receipt));
   };
 
   const fieldLabel = (
@@ -167,14 +289,24 @@ export function ReceiptInspector({
       {/* Modal / Drawer Header */}
       <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[rgba(20,19,17,0.08)] bg-gradient-to-r from-[#FAF8F3] to-[#F3EFE5] px-4 py-3 sm:px-5">
         <div className="min-w-0">
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <Badge variant="brand" className="font-mono font-semibold">
               {receipt.id}
             </Badge>
             <span className="truncate text-[15px] font-semibold text-[#141311]">
-              {receipt.merchant || receipt.fileName}
+              {draft.merchant || receipt.fileName}
             </span>
             {receipt.excluded && <Badge variant="neutral">Excluded</Badge>}
+            {isDirty && (
+              <Badge variant="warning" dot>
+                Unsaved changes
+              </Badge>
+            )}
+            {savedFlash && !isDirty && (
+              <Badge variant="success" dot>
+                Saved
+              </Badge>
+            )}
           </div>
           <p className="mt-0.5 truncate font-mono text-[10px] text-[#7C766E]">
             {receipt.fileName} · {receipt.extractionModel}
@@ -216,9 +348,9 @@ export function ReceiptInspector({
         </div>
       </div>
 
-      {/* Scrollable Body: Single Column on Mobile Drawer, 2-Column Split on Desktop Modal */}
+      {/* Scrollable Body */}
       <div className="grid min-h-0 flex-1 overflow-y-auto lg:grid-cols-12 lg:divide-x lg:divide-[rgba(20,19,17,0.08)]">
-        {/* Left Pane: Physical Receipt Scan + Flags + Settlement FX Slip */}
+        {/* Left Pane: Physical Receipt Scan + FX Slip + Flags */}
         <div className="flex flex-col bg-[#FAF8F4]/70 lg:col-span-5 lg:overflow-y-auto">
           <div className="border-b border-[rgba(20,19,17,0.08)] bg-[#EAE7DF] p-3.5">
             <div
@@ -231,7 +363,9 @@ export function ReceiptInspector({
                   src={receipt.previewDataUrl}
                   alt={receipt.fileName}
                   className={`mx-auto ${
-                    zoomed ? "w-full" : "max-h-[232px] object-contain lg:max-h-[292px]"
+                    zoomed
+                      ? "w-full"
+                      : "max-h-[232px] object-contain lg:max-h-[292px]"
                   }`}
                 />
               ) : (
@@ -242,7 +376,7 @@ export function ReceiptInspector({
             </div>
           </div>
 
-          {/* Settlement FX Slip (Shows Daily Rate + Agreed Rate clearly) */}
+          {/* Settlement FX Slip */}
           <div className="border-b border-[rgba(20,19,17,0.08)] p-4">
             <div className="rounded-xl border border-[rgba(20,19,17,0.09)] border-l-[3px] border-l-[#0D5C46] bg-white p-3.5 shadow-[0_1px_2px_rgba(20,19,17,0.03)]">
               <div className="flex items-center justify-between gap-2">
@@ -276,7 +410,7 @@ export function ReceiptInspector({
                     <div className="grid grid-cols-2 gap-2 rounded-lg bg-[#FAF8F4] p-2 font-mono text-[11px] tabular-nums">
                       <div>
                         <div className="text-[10px] text-[#7C766E]">
-                          Daily rate ({validFx.rateDate})
+                          Daily ({validFx.rateDate})
                         </div>
                         <div className="font-semibold text-[#141311]">
                           1 {validFx.from} ={" "}
@@ -299,7 +433,7 @@ export function ReceiptInspector({
               ) : (
                 <p className="mt-1.5 text-[12px] text-[#7C766E]">
                   {receipt.fxError ||
-                    "Enter total and 3-letter currency to fetch historical rate"}
+                    "Set total and currency, then click Save changes to fetch FX rate"}
                 </p>
               )}
             </div>
@@ -342,14 +476,13 @@ export function ReceiptInspector({
                       )}
                       {(flag.code === "EXACT_DUPLICATE" ||
                         flag.code === "LIKELY_DUPLICATE") &&
-                        !receipt.excluded && (
+                        !receipt.excluded &&
+                        onToggleExclude && (
                           <Button
                             type="button"
                             variant="primary"
                             size="xs"
-                            onClick={() =>
-                              onUpdateField(receipt.id, { excluded: true })
-                            }
+                            onClick={() => onToggleExclude(receipt.id)}
                           >
                             Exclude duplicate
                           </Button>
@@ -362,11 +495,10 @@ export function ReceiptInspector({
                             variant="brand"
                             size="xs"
                             onClick={() =>
-                              onUpdateField(
-                                receipt.id,
-                                { total: lineMath.expected },
-                                "total",
-                                true
+                              setDraft((prev) =>
+                                prev
+                                  ? { ...prev, total: String(lineMath.expected) }
+                                  : prev
                               )
                             }
                           >
@@ -382,59 +514,42 @@ export function ReceiptInspector({
           )}
         </div>
 
-        {/* Right Pane: Origin UI Editable Form Fields + Line Items */}
+        {/* Right Pane: Draft Form (Explicit Save / Discard!) */}
         <div className="space-y-4 p-4 sm:p-5 lg:col-span-7 lg:overflow-y-auto">
           <div>
-            {fieldLabel("Merchant", "merchant", !receipt.merchant)}
+            {fieldLabel("Merchant", "merchant", !draft.merchant.trim())}
             <Input
               type="text"
-              value={receipt.merchant ?? ""}
+              value={draft.merchant}
               placeholder="Merchant name"
-              invalid={!receipt.merchant}
+              invalid={!draft.merchant.trim()}
               onChange={(e) =>
-                onUpdateField(
-                  receipt.id,
-                  { merchant: e.target.value || null, isReadable: true },
-                  "merchant",
-                  false
-                )
+                setDraft((p) => (p ? { ...p, merchant: e.target.value } : p))
               }
             />
           </div>
 
           <div className="grid grid-cols-2 gap-3">
             <div>
-              {fieldLabel("Date", "date", !receipt.date)}
+              {fieldLabel("Date", "date", !draft.date)}
               <Input
                 type="date"
                 mono
-                value={receipt.date ?? ""}
-                invalid={!receipt.date}
+                value={draft.date}
+                invalid={!draft.date}
                 onChange={(e) =>
-                  onUpdateField(
-                    receipt.id,
-                    { date: e.target.value || null },
-                    "date",
-                    true
-                  )
+                  setDraft((p) => (p ? { ...p, date: e.target.value } : p))
                 }
               />
             </div>
 
             <div>
-              {fieldLabel("Category", "category", !receipt.category)}
+              {fieldLabel("Category", "category", !draft.category)}
               <Select
-                value={receipt.category ?? ""}
-                invalid={!receipt.category}
+                value={draft.category}
+                invalid={!draft.category}
                 onChange={(e) =>
-                  onUpdateField(
-                    receipt.id,
-                    {
-                      category: (e.target.value || null) as ExpenseCategory | null,
-                    },
-                    "category",
-                    false
-                  )
+                  setDraft((p) => (p ? { ...p, category: e.target.value } : p))
                 }
               >
                 <option value="">Select</option>
@@ -449,50 +564,32 @@ export function ReceiptInspector({
 
           <div className="grid grid-cols-3 gap-3">
             <div>
-              {fieldLabel("Total", "total", receipt.total === null)}
+              {fieldLabel("Total", "total", draft.total.trim() === "")}
               <Input
                 type="number"
                 step="any"
                 mono
-                value={receipt.total ?? ""}
+                value={draft.total}
                 placeholder="0.00"
-                invalid={receipt.total === null}
-                onChange={(e) => {
-                  const v = e.target.value === "" ? null : Number(e.target.value);
-                  onUpdateField(
-                    receipt.id,
-                    {
-                      total: v !== null && Number.isFinite(v) ? v : null,
-                      isReadable: true,
-                    },
-                    "total",
-                    true
-                  );
-                }}
+                invalid={draft.total.trim() === ""}
+                onChange={(e) =>
+                  setDraft((p) => (p ? { ...p, total: e.target.value } : p))
+                }
               />
             </div>
 
             <div>
-              {fieldLabel("Currency", "currency", !receipt.currency)}
-              <Input
-                type="text"
-                maxLength={3}
-                mono
-                value={receipt.currency ?? ""}
-                placeholder="USD"
-                invalid={!receipt.currency}
-                className="uppercase"
-                onChange={(e) => {
-                  const code = e.target.value
-                    .replace(/[^A-Za-z]/g, "")
-                    .toUpperCase();
-                  onUpdateField(
-                    receipt.id,
-                    { currency: code || null },
-                    "currency",
-                    code.length === 3
-                  );
-                }}
+              {fieldLabel("Currency", "currency", !draft.currency)}
+              <CurrencyPicker
+                value={draft.currency || null}
+                onChange={(code) =>
+                  setDraft((p) => (p ? { ...p, currency: code } : p))
+                }
+                compact
+                align="right"
+                placeholder="Currency"
+                invalid={!draft.currency}
+                ariaLabel="Receipt currency"
               />
             </div>
 
@@ -502,17 +599,11 @@ export function ReceiptInspector({
                 type="number"
                 step="any"
                 mono
-                value={receipt.tax ?? ""}
+                value={draft.tax}
                 placeholder="None"
-                onChange={(e) => {
-                  const v = e.target.value === "" ? null : Number(e.target.value);
-                  onUpdateField(
-                    receipt.id,
-                    { tax: v !== null && Number.isFinite(v) ? v : null },
-                    "tax",
-                    true
-                  );
-                }}
+                onChange={(e) =>
+                  setDraft((p) => (p ? { ...p, tax: e.target.value } : p))
+                }
               />
             </div>
           </div>
@@ -523,9 +614,9 @@ export function ReceiptInspector({
                 Paid by
               </label>
               <Select
-                value={receipt.paidBy}
+                value={draft.paidBy}
                 onChange={(e) =>
-                  onUpdateField(receipt.id, { paidBy: e.target.value })
+                  setDraft((p) => (p ? { ...p, paidBy: e.target.value } : p))
                 }
               >
                 {members.map((m) => (
@@ -542,7 +633,7 @@ export function ReceiptInspector({
             <div className="mb-2.5 flex items-center justify-between">
               <span className="inline-flex items-center gap-1.5 text-[12px] font-semibold text-[#141311]">
                 Line items
-                <Badge variant="mono">{receipt.lineItems.length}</Badge>
+                <Badge variant="mono">{draft.lineItems.length}</Badge>
               </span>
               <Button
                 type="button"
@@ -556,13 +647,13 @@ export function ReceiptInspector({
               </Button>
             </div>
 
-            {receipt.lineItems.length === 0 ? (
+            {draft.lineItems.length === 0 ? (
               <p className="text-[12px] text-[#7C766E]">
                 No individual line items extracted
               </p>
             ) : (
               <div className="space-y-2">
-                {receipt.lineItems.map((item, idx) => (
+                {draft.lineItems.map((item, idx) => (
                   <div key={idx} className="flex items-center gap-1.5">
                     <Input
                       type="text"
@@ -604,7 +695,7 @@ export function ReceiptInspector({
                 <div className="flex items-center justify-between border-t border-dashed border-[rgba(20,19,17,0.12)] pt-2 text-[12px] text-[#524E48]">
                   <span>Line items sum</span>
                   <span className="font-mono font-semibold tabular-nums text-[#141311]">
-                    {formatMoney(lineSum, receipt.currency)}
+                    {formatMoney(lineSum, draft.currency || receipt.currency)}
                   </span>
                 </div>
               </div>
@@ -613,41 +704,69 @@ export function ReceiptInspector({
         </div>
       </div>
 
-      {/* Footer Actions (visible on both Mobile Drawer & Desktop Modal) */}
-      {(onToggleExclude || onDelete || onClose) && (
-        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-[rgba(20,19,17,0.08)] bg-[#FAF8F4] px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-5">
-          <div className="flex items-center gap-2">
-            {onToggleExclude && (
+      {/* Explicit Save / Discard / Delete Footer */}
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-[rgba(20,19,17,0.08)] bg-[#FAF8F4] px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-5">
+        <div className="flex items-center gap-2">
+          {onToggleExclude && (
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              onClick={() => onToggleExclude(receipt.id)}
+            >
+              <EyeOff className="h-3.5 w-3.5" strokeWidth={1.65} />
+              {receipt.excluded ? "Include" : "Exclude"}
+            </Button>
+          )}
+          {onDelete && (
+            <Button
+              type="button"
+              variant="danger"
+              size="sm"
+              onClick={() => onDelete(receipt.id)}
+            >
+              <Trash2 className="h-3.5 w-3.5" strokeWidth={1.65} />
+              Delete
+            </Button>
+          )}
+        </div>
+
+        <div className="flex items-center gap-2">
+          {isDirty ? (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={handleDiscard}
+            >
+              <RotateCcw className="h-3.5 w-3.5" strokeWidth={1.65} />
+              Discard
+            </Button>
+          ) : (
+            onClose && (
               <Button
                 type="button"
                 variant="secondary"
                 size="sm"
-                onClick={() => onToggleExclude(receipt.id)}
+                onClick={onClose}
               >
-                <EyeOff className="h-3.5 w-3.5" strokeWidth={1.65} />
-                {receipt.excluded ? "Include in totals" : "Exclude"}
+                Close
               </Button>
-            )}
-            {onDelete && (
-              <Button
-                type="button"
-                variant="danger"
-                size="sm"
-                onClick={() => onDelete(receipt.id)}
-              >
-                <Trash2 className="h-3.5 w-3.5" strokeWidth={1.65} />
-                Delete
-              </Button>
-            )}
-          </div>
-
-          {onClose && (
-            <Button type="button" variant="primary" size="sm" onClick={onClose}>
-              Done
-            </Button>
+            )
           )}
+
+          <Button
+            type="button"
+            variant="brand"
+            size="sm"
+            disabled={!isDirty}
+            onClick={handleSave}
+          >
+            <Save className="h-3.5 w-3.5" strokeWidth={1.75} />
+            Save changes
+          </Button>
         </div>
-      )}
+      </div>
     </div>
   );
 }

@@ -1,7 +1,10 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
+  ArrowDown,
+  ArrowUp,
+  ArrowUpDown,
   ChevronLeft,
   ChevronRight,
   EyeOff,
@@ -19,7 +22,7 @@ import {
 } from "@/components/ui/primitives";
 import { formatMoney } from "@/lib/fx";
 import { formatFlagLabel } from "@/lib/labels";
-import type { ReceiptRecord } from "@/lib/types";
+import { EXPENSE_CATEGORIES, type ReceiptRecord } from "@/lib/types";
 
 type LedgerFilter =
   | "all"
@@ -28,6 +31,9 @@ type LedgerFilter =
   | "duplicates"
   | "unreadable"
   | "excluded";
+
+type SortKey = "id" | "date" | "fxRate" | "converted";
+type SortDir = "asc" | "desc";
 
 interface LedgerTableProps {
   receipts: ReceiptRecord[];
@@ -79,6 +85,11 @@ function StatusSummary({ receipt }: { receipt: ReceiptRecord }) {
   );
 }
 
+function receiptNumericId(id: string): number {
+  const n = Number(id.replace(/\D/g, ""));
+  return Number.isFinite(n) ? n : 0;
+}
+
 export function LedgerTable({
   receipts,
   targetCurrency,
@@ -89,48 +100,143 @@ export function LedgerTable({
   onDelete,
 }: LedgerTableProps) {
   const [filter, setFilter] = useState<LedgerFilter>("all");
+  const [categoryFilter, setCategoryFilter] = useState<string>("all");
+  const [dateFilter, setDateFilter] = useState<string>("all");
+  const [dateFrom, setDateFrom] = useState<string>("");
+  const [dateTo, setDateTo] = useState<string>("");
   const [search, setSearch] = useState("");
+  const [sortKey, setSortKey] = useState<SortKey>("id");
+  const [sortDir, setSortDir] = useState<SortDir>("asc");
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState<number>(10);
 
-  const filtered = receipts.filter((r) => {
-    if (filter === "flagged" && r.flags.length === 0) return false;
-    if (
-      filter === "policy" &&
-      !r.flags.some((f) => f.code === "POLICY_VIOLATION")
-    )
-      return false;
-    if (
-      filter === "duplicates" &&
-      !r.flags.some(
-        (f) => f.code === "EXACT_DUPLICATE" || f.code === "LIKELY_DUPLICATE"
-      )
-    )
-      return false;
-    if (
-      filter === "unreadable" &&
-      !r.flags.some((f) => f.code === "UNREADABLE")
-    )
-      return false;
-    if (filter === "excluded" && !r.excluded) return false;
-
-    if (search.trim()) {
-      const q = search.toLowerCase();
-      const hay =
-        `${r.id} ${r.merchant || ""} ${r.category || ""} ${r.currency || ""} ${r.fileName}`.toLowerCase();
-      if (!hay.includes(q)) return false;
+  const availableMonths = useMemo(() => {
+    const set = new Set<string>();
+    for (const r of receipts) {
+      if (r.date && /^\d{4}-\d{2}/.test(r.date)) {
+        set.add(r.date.slice(0, 7));
+      }
     }
-    return true;
-  });
+    return Array.from(set).sort().reverse();
+  }, [receipts]);
 
-  const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
+  const toggleSort = (key: SortKey) => {
+    if (sortKey === key) {
+      setSortDir((d) => (d === "asc" ? "desc" : "asc"));
+    } else {
+      setSortKey(key);
+      setSortDir(key === "id" ? "asc" : "desc");
+    }
+  };
+
+  const filteredAndSorted = useMemo(() => {
+    const filtered = receipts.filter((r) => {
+      if (filter === "flagged" && r.flags.length === 0) return false;
+      if (
+        filter === "policy" &&
+        !r.flags.some((f) => f.code === "POLICY_VIOLATION")
+      )
+        return false;
+      if (
+        filter === "duplicates" &&
+        !r.flags.some(
+          (f) => f.code === "EXACT_DUPLICATE" || f.code === "LIKELY_DUPLICATE"
+        )
+      )
+        return false;
+      if (
+        filter === "unreadable" &&
+        !r.flags.some((f) => f.code === "UNREADABLE")
+      )
+        return false;
+      if (filter === "excluded" && !r.excluded) return false;
+
+      if (categoryFilter !== "all") {
+        if (categoryFilter === "unassigned") {
+          if (r.category !== null) return false;
+        } else if (r.category !== categoryFilter) {
+          return false;
+        }
+      }
+
+      if (dateFilter !== "all") {
+        if (dateFilter === "missing") {
+          if (r.date !== null) return false;
+        } else if (dateFilter === "custom") {
+          if (!r.date) return false;
+          if (dateFrom && r.date < dateFrom) return false;
+          if (dateTo && r.date > dateTo) return false;
+        } else {
+          // YYYY-MM exact month filter
+          if (!r.date || !r.date.startsWith(dateFilter)) return false;
+        }
+      }
+
+      if (search.trim()) {
+        const q = search.toLowerCase();
+        const hay =
+          `${r.id} ${r.merchant || ""} ${r.category || ""} ${r.currency || ""} ${r.fileName}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+
+    const mult = sortDir === "asc" ? 1 : -1;
+    return [...filtered].sort((a, b) => {
+      if (sortKey === "date") {
+        const da = a.date ?? "";
+        const db = b.date ?? "";
+        if (da === db) return (receiptNumericId(a.id) - receiptNumericId(b.id)) * mult;
+        if (!da) return 1;
+        if (!db) return -1;
+        return da.localeCompare(db) * mult;
+      }
+      if (sortKey === "fxRate") {
+        const ra = a.fx?.rate ?? -1;
+        const rb = b.fx?.rate ?? -1;
+        if (ra === rb) return (a.total ?? -1) - (b.total ?? -1);
+        return (ra - rb) * mult;
+      }
+      if (sortKey === "converted") {
+        const ca = a.fx?.convertedTotal ?? -1;
+        const cb = b.fx?.convertedTotal ?? -1;
+        return (ca - cb) * mult;
+      }
+      return (receiptNumericId(a.id) - receiptNumericId(b.id)) * mult;
+    });
+  }, [
+    receipts,
+    filter,
+    categoryFilter,
+    dateFilter,
+    dateFrom,
+    dateTo,
+    search,
+    sortKey,
+    sortDir,
+  ]);
+
+  const totalPages = Math.max(
+    1,
+    Math.ceil(filteredAndSorted.length / pageSize)
+  );
   const safePage = Math.min(page, totalPages);
   const startIdx = (safePage - 1) * pageSize;
-  const paginated = filtered.slice(startIdx, startIdx + pageSize);
+  const paginated = filteredAndSorted.slice(startIdx, startIdx + pageSize);
 
   useEffect(() => {
     setPage(1);
-  }, [filter, search, pageSize]);
+  }, [
+    filter,
+    categoryFilter,
+    dateFilter,
+    dateFrom,
+    dateTo,
+    search,
+    pageSize,
+    sortKey,
+    sortDir,
+  ]);
 
   useEffect(() => {
     if (page > totalPages) setPage(totalPages);
@@ -173,49 +279,168 @@ export function LedgerTable({
     },
   ];
 
+  const renderSortIcon = (key: SortKey) => {
+    if (sortKey !== key) {
+      return (
+        <ArrowUpDown
+          className="h-3 w-3 opacity-45 group-hover/th:opacity-90"
+          strokeWidth={1.75}
+        />
+      );
+    }
+    return sortDir === "asc" ? (
+      <ArrowUp className="h-3 w-3 text-[#0D5C46]" strokeWidth={2.2} />
+    ) : (
+      <ArrowDown className="h-3 w-3 text-[#0D5C46]" strokeWidth={2.2} />
+    );
+  };
+
   return (
     <TallyCard variant="default" pattern="ledger-grid">
-      {/* Filter & Search Bar */}
-      <div className="flex flex-col gap-3 border-b border-[rgba(20,19,17,0.08)] bg-[#FAF8F4]/80 p-3.5 sm:flex-row sm:items-center sm:justify-between sm:px-4">
-        <div className="no-scrollbar -mx-1 flex items-center gap-1 overflow-x-auto px-1 pb-0.5 sm:pb-0">
-          {filterChips.map((chip) => {
-            const active = filter === chip.id;
-            return (
-              <button
-                key={chip.id}
-                type="button"
-                onClick={() => setFilter(chip.id)}
-                className={`inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 text-[12px] font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0D5C46]/35 ${
-                  active
-                    ? "border-[#0D5C46]/25 bg-[#0D5C46] text-white shadow-[0_1px_2px_rgba(13,92,70,0.2)]"
-                    : "border-transparent bg-transparent text-[#524E48] hover:border-[rgba(20,19,17,0.08)] hover:bg-white hover:text-[#141311]"
-                }`}
-              >
-                <span>{chip.label}</span>
-                <span
-                  className={`font-mono text-[11px] tabular-nums ${
-                    active ? "text-white/80" : "text-[#7C766E]"
+      {/* Status Chips + Category Filter + Search Bar */}
+      <div className="flex flex-col gap-3 border-b border-[rgba(20,19,17,0.08)] bg-[#FAF8F4]/85 p-3.5 sm:px-4">
+        <div className="flex flex-col gap-2.5 lg:flex-row lg:items-center lg:justify-between">
+          <div className="no-scrollbar -mx-1 flex items-center gap-1 overflow-x-auto px-1 pb-0.5 lg:pb-0">
+            {filterChips.map((chip) => {
+              const active = filter === chip.id;
+              return (
+                <button
+                  key={chip.id}
+                  type="button"
+                  onClick={() => setFilter(chip.id)}
+                  className={`inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 text-[12px] font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0D5C46]/35 ${
+                    active
+                      ? "border-[#0D5C46]/25 bg-[#0D5C46] text-white shadow-[0_1px_2px_rgba(13,92,70,0.2)]"
+                      : "border-transparent bg-transparent text-[#524E48] hover:border-[rgba(20,19,17,0.08)] hover:bg-white hover:text-[#141311]"
                   }`}
                 >
-                  {chip.count}
-                </span>
-              </button>
-            );
-          })}
+                  <span>{chip.label}</span>
+                  <span
+                    className={`font-mono text-[11px] tabular-nums ${
+                      active ? "text-white/80" : "text-[#7C766E]"
+                    }`}
+                  >
+                    {chip.count}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
+            <div className="w-full sm:w-40">
+              <Select
+                aria-label="Filter by date"
+                value={dateFilter}
+                onChange={(e) => setDateFilter(e.target.value)}
+              >
+                <option value="all">All dates</option>
+                {availableMonths.map((ym) => (
+                  <option key={ym} value={ym}>
+                    {ym}
+                  </option>
+                ))}
+                <option value="missing">Missing date</option>
+                <option value="custom">Date range…</option>
+              </Select>
+            </div>
+
+            <div className="w-full sm:w-40">
+              <Select
+                aria-label="Filter by category"
+                value={categoryFilter}
+                onChange={(e) => setCategoryFilter(e.target.value)}
+              >
+                <option value="all">All categories</option>
+                {EXPENSE_CATEGORIES.map((cat) => (
+                  <option key={cat} value={cat}>
+                    {cat}
+                  </option>
+                ))}
+                <option value="unassigned">Unassigned</option>
+              </Select>
+            </div>
+
+            <div className="w-full sm:w-52">
+              <Input
+                type="text"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Search merchant, ID, currency..."
+                leadingIcon={<Search className="h-3.5 w-3.5" strokeWidth={1.75} />}
+              />
+            </div>
+          </div>
         </div>
 
-        <div className="w-full sm:w-60">
-          <Input
-            type="text"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Filter merchant, ID, currency..."
-            leadingIcon={<Search className="h-3.5 w-3.5" strokeWidth={1.75} />}
-          />
+        {/* Custom Date Range Pickers (only visible when Date range… is chosen) */}
+        {dateFilter === "custom" && (
+          <div className="flex flex-wrap items-center gap-2 rounded-lg border border-[rgba(20,19,17,0.08)] bg-white px-3 py-2 text-[12px]">
+            <span className="font-medium text-[#524E48]">Date range:</span>
+            <div className="w-36">
+              <Input
+                type="date"
+                mono
+                aria-label="Start date"
+                value={dateFrom}
+                onChange={(e) => setDateFrom(e.target.value)}
+                className="h-8 text-[12px]"
+              />
+            </div>
+            <span className="text-[#7C766E]">to</span>
+            <div className="w-36">
+              <Input
+                type="date"
+                mono
+                aria-label="End date"
+                value={dateTo}
+                onChange={(e) => setDateTo(e.target.value)}
+                className="h-8 text-[12px]"
+              />
+            </div>
+            {(dateFrom || dateTo) && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="xs"
+                onClick={() => {
+                  setDateFrom("");
+                  setDateTo("");
+                }}
+              >
+                Clear dates
+              </Button>
+            )}
+          </div>
+        )}
+
+        {/* Mobile Sort Selector */}
+        <div className="flex items-center gap-2 md:hidden">
+          <div className="flex-1">
+            <Select
+              prefixLabel="Sort"
+              aria-label="Sort receipts"
+              value={`${sortKey}:${sortDir}`}
+              onChange={(e) => {
+                const [k, d] = e.target.value.split(":") as [SortKey, SortDir];
+                setSortKey(k);
+                setSortDir(d);
+              }}
+              className="h-8"
+            >
+              <option value="id:asc">Receipt ID (A–Z)</option>
+              <option value="date:desc">Date (Newest)</option>
+              <option value="date:asc">Date (Oldest)</option>
+              <option value="converted:desc">Converted (Highest)</option>
+              <option value="converted:asc">Converted (Lowest)</option>
+              <option value="fxRate:desc">FX Rate (Highest)</option>
+              <option value="fxRate:asc">FX Rate (Lowest)</option>
+            </Select>
+          </div>
         </div>
       </div>
 
-      {filtered.length === 0 ? (
+      {filteredAndSorted.length === 0 ? (
         <div className="px-6 py-14 text-center">
           <div className="mx-auto mb-3 flex h-10 w-10 items-center justify-center rounded-xl border border-[rgba(20,19,17,0.09)] bg-[#FAF8F4] text-[#7C766E]">
             <Receipt className="h-5 w-5" strokeWidth={1.5} />
@@ -228,7 +453,7 @@ export function LedgerTable({
           <p className="mx-auto mt-1 max-w-md text-[13px] text-[#524E48]">
             {receipts.length === 0
               ? "Upload receipt photos or PDFs above, or click Load 25 samples to test multilingual extraction, historical FX, and audit checks."
-              : "Switch back to All or clear your search query to inspect every receipt."}
+              : "Reset filters or search text to inspect all receipts."}
           </p>
         </div>
       ) : (
@@ -332,17 +557,51 @@ export function LedgerTable({
             })}
           </div>
 
-          {/* Desktop Full-Width Precision Accounting Table (>= md) */}
+          {/* Desktop Full-Width Sortable Accounting Table (>= md) */}
           <div className="hidden overflow-x-auto bg-white/85 md:block">
             <table className="w-full border-collapse text-left">
               <thead>
                 <tr className="border-b border-[rgba(20,19,17,0.08)] bg-[#FAF8F4] text-[11px] font-semibold uppercase tracking-[0.04em] text-[#7C766E]">
-                  <th className="py-2.5 pl-4 pr-3">Receipt</th>
-                  <th className="px-3 py-2.5">Date</th>
+                  <th className="py-2.5 pl-4 pr-3">
+                    <button
+                      type="button"
+                      onClick={() => toggleSort("id")}
+                      className="group/th inline-flex cursor-pointer items-center gap-1 uppercase transition-colors hover:text-[#141311]"
+                    >
+                      Receipt
+                      {renderSortIcon("id")}
+                    </button>
+                  </th>
+                  <th className="px-3 py-2.5">
+                    <button
+                      type="button"
+                      onClick={() => toggleSort("date")}
+                      className="group/th inline-flex cursor-pointer items-center gap-1 uppercase transition-colors hover:text-[#141311]"
+                    >
+                      Date
+                      {renderSortIcon("date")}
+                    </button>
+                  </th>
                   <th className="px-3 py-2.5">Category</th>
-                  <th className="px-3 py-2.5 text-right">Original &amp; FX Rate</th>
                   <th className="px-3 py-2.5 text-right">
-                    Converted ({targetCurrency})
+                    <button
+                      type="button"
+                      onClick={() => toggleSort("fxRate")}
+                      className="group/th ml-auto inline-flex cursor-pointer items-center gap-1 uppercase transition-colors hover:text-[#141311]"
+                    >
+                      Original &amp; FX Rate
+                      {renderSortIcon("fxRate")}
+                    </button>
+                  </th>
+                  <th className="px-3 py-2.5 text-right">
+                    <button
+                      type="button"
+                      onClick={() => toggleSort("converted")}
+                      className="group/th ml-auto inline-flex cursor-pointer items-center gap-1 uppercase transition-colors hover:text-[#141311]"
+                    >
+                      Converted ({targetCurrency})
+                      {renderSortIcon("converted")}
+                    </button>
                   </th>
                   <th className="px-3 py-2.5">Status</th>
                   <th className="py-2.5 pl-2 pr-4 text-right">Actions</th>
@@ -534,11 +793,12 @@ export function LedgerTable({
               <span className="font-mono tabular-nums">
                 Showing{" "}
                 <strong className="font-semibold text-[#141311]">
-                  {startIdx + 1}–{Math.min(startIdx + pageSize, filtered.length)}
+                  {startIdx + 1}–
+                  {Math.min(startIdx + pageSize, filteredAndSorted.length)}
                 </strong>{" "}
                 of{" "}
                 <strong className="font-semibold text-[#141311]">
-                  {filtered.length}
+                  {filteredAndSorted.length}
                 </strong>
               </span>
 
