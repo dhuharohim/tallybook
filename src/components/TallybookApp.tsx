@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   BarChart3,
   FileText,
+  History,
   LayoutDashboard,
   Loader2,
   Menu,
@@ -32,6 +33,10 @@ import {
 import { computeReportSummary } from "@/lib/analytics";
 import { auditAllReceipts } from "@/lib/audit";
 import {
+  computeReceiptFieldDiffs,
+  createChangeLogEntry,
+} from "@/lib/changelog";
+import {
   makeCompactThumbnail,
   prepareReceiptFile,
   runTesseractFallback,
@@ -50,9 +55,11 @@ import {
   DEFAULT_CUSTOM_FLAG_KEYWORDS,
   DEFAULT_POLICY,
   defaultPolicyForCurrency,
+  type DocumentChangeLog,
   type ReceiptRecord,
   type SpendingPolicy,
 } from "@/lib/types";
+import { AuditLogPanel } from "./AuditLogPanel";
 import { LedgerTable } from "./LedgerTable";
 import { ReceiptDropzone, type ProcessingJob } from "./ReceiptDropzone";
 import { ReceiptInspector } from "./ReceiptInspector";
@@ -62,7 +69,7 @@ import { SpendingQaPanel } from "./SpendingQaPanel";
 import { SplitCostsPanel } from "./SplitCostsPanel";
 
 type ActivePage = "dashboard" | "split" | "settings";
-type ActiveTab = "ledger" | "charts";
+type ActiveTab = "ledger" | "charts" | "audit";
 
 interface SampleManifestEntry {
   fileName: string;
@@ -124,6 +131,8 @@ export function TallybookApp() {
   const [policy, setPolicy] = useState<SpendingPolicy>(DEFAULT_POLICY);
   const [policyCustomized, setPolicyCustomized] = useState(false);
   const [members, setMembers] = useState<string[]>(["Alex", "Sam", "Jordan"]);
+  const [activeUser, setActiveUser] = useState<string>("Alex");
+  const [changeLogs, setChangeLogs] = useState<DocumentChangeLog[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [inspectorOpen, setInspectorOpen] = useState(false);
   const [qaOpen, setQaOpen] = useState(false);
@@ -146,6 +155,8 @@ export function TallybookApp() {
   const policyRef = useRef<SpendingPolicy>(DEFAULT_POLICY);
   const policyCustomizedRef = useRef(false);
   const membersRef = useRef<string[]>(["Alex", "Sam", "Jordan"]);
+  const activeUserRef = useRef<string>("Alex");
+  const changeLogsRef = useRef<DocumentChangeLog[]>([]);
   const fullFxSeqRef = useRef(0);
   const receiptFxSeqRef = useRef<Map<string, number>>(new Map());
   const activeFxCountRef = useRef(0);
@@ -179,6 +190,22 @@ export function TallybookApp() {
   useEffect(() => {
     membersRef.current = members;
   }, [members]);
+
+  useEffect(() => {
+    activeUserRef.current = activeUser;
+  }, [activeUser]);
+
+  useEffect(() => {
+    changeLogsRef.current = changeLogs;
+  }, [changeLogs]);
+
+  const appendWorkspaceLog = useCallback((entry: DocumentChangeLog) => {
+    setChangeLogs((prev) => {
+      const next = [entry, ...prev].slice(0, 500);
+      changeLogsRef.current = next;
+      return next;
+    });
+  }, []);
 
   // Track page unload/refresh so aborted fetches NEVER delete pending IndexedDB jobs
   useEffect(() => {
@@ -217,6 +244,8 @@ export function TallybookApp() {
         policy: policyRef.current,
         policyCustomized: policyCustomizedRef.current,
         members: membersRef.current,
+        activeUser: activeUserRef.current,
+        changeLogs: changeLogsRef.current.slice(0, 500),
       };
       try {
         localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
@@ -544,6 +573,18 @@ export function TallybookApp() {
               ? job.defaultPayer
               : activeMembers[0] || "Alex";
 
+          const createdAt = new Date().toISOString();
+          const extractLog = createChangeLogEntry({
+            timestamp: createdAt,
+            byUser: `Vision AI (uploaded by ${activeUserRef.current})`,
+            action: "extracted",
+            receiptId,
+            documentLabel: extraction.merchant || fileName,
+            summary: extraction.isReadable
+              ? `Extracted via ${modelUsed}`
+              : `Flagged unreadable via ${modelUsed}`,
+          });
+
           const record: ReceiptRecord = {
             id: receiptId,
             fileName,
@@ -571,15 +612,21 @@ export function TallybookApp() {
             flags: [],
             paidBy: payer,
             splitAmong: [...activeMembers],
-            createdAt: new Date().toISOString(),
+            changeLog: [extractLog],
+            createdAt,
           };
 
           // Flush synchronously BEFORE removing the pending IDB job so reload never drops a receipt,
           // while keeping the React state updater 100% pure (zero side-effects inside setReceipts)
           const syncedList = [...receiptsRef.current, record];
           receiptsRef.current = syncedList;
+          changeLogsRef.current = [extractLog, ...changeLogsRef.current].slice(
+            0,
+            500
+          );
           const persistedOk = flushWorkspaceSync(syncedList);
           setReceipts((prev) => [...prev, record]);
+          setChangeLogs((prev) => [extractLog, ...prev].slice(0, 500));
           setSelectedId((prev) => prev ?? receiptId);
           if (!persistedOk) {
             setBanner(
@@ -655,6 +702,8 @@ export function TallybookApp() {
           policy?: SpendingPolicy;
           policyCustomized?: boolean;
           members?: string[];
+          activeUser?: string;
+          changeLogs?: DocumentChangeLog[];
         };
         const restoredCurrency = saved.targetCurrency || "USD";
         const isCustom = Boolean(saved.policyCustomized);
@@ -692,6 +741,18 @@ export function TallybookApp() {
         if (saved.members && saved.members.length > 0) {
           setMembers(saved.members);
           membersRef.current = saved.members;
+        }
+        if (typeof saved.activeUser === "string" && saved.activeUser.trim()) {
+          setActiveUser(saved.activeUser.trim());
+          activeUserRef.current = saved.activeUser.trim();
+        }
+        if (Array.isArray(saved.changeLogs)) {
+          const validLogs = saved.changeLogs.filter(
+            (l): l is DocumentChangeLog =>
+              Boolean(l && typeof l.id === "string" && typeof l.timestamp === "string")
+          );
+          setChangeLogs(validLogs.slice(0, 500));
+          changeLogsRef.current = validLogs.slice(0, 500);
         }
         if (Array.isArray(saved.receipts) && saved.receipts.length > 0) {
           const validRestored = saved.receipts.filter(isValidHydratedReceipt);
@@ -763,6 +824,8 @@ export function TallybookApp() {
         policy,
         policyCustomized,
         members,
+        activeUser,
+        changeLogs: changeLogs.slice(0, 500),
       };
       try {
         localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
@@ -788,7 +851,16 @@ export function TallybookApp() {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [receipts, targetCurrency, agreedRates, policy, policyCustomized, members]);
+  }, [
+    receipts,
+    targetCurrency,
+    agreedRates,
+    policy,
+    policyCustomized,
+    members,
+    activeUser,
+    changeLogs,
+  ]);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -1024,6 +1096,7 @@ export function TallybookApp() {
   };
 
   const handleSetAgreedRate = (pairKey: string, rate: number | null) => {
+    const prevRate = agreedRatesRef.current[pairKey] ?? null;
     setAgreedRates((prev) => {
       const next = { ...prev };
       if (rate === null || !Number.isFinite(rate) || rate <= 0) {
@@ -1033,6 +1106,24 @@ export function TallybookApp() {
       }
       return next;
     });
+    const isReset = rate === null || !Number.isFinite(rate) || rate <= 0;
+    appendWorkspaceLog(
+      createChangeLogEntry({
+        byUser: activeUserRef.current,
+        action: "fx_agreed",
+        documentLabel: `FX ${pairKey}`,
+        summary: isReset
+          ? `Reset ${pairKey} agreed rate back to daily ECB rate`
+          : `Set corporate agreed rate for ${pairKey}`,
+        changes: [
+          {
+            field: pairKey,
+            before: prevRate !== null ? String(Number(prevRate.toPrecision(6))) : "Daily",
+            after: isReset ? "Daily" : String(Number(rate!.toPrecision(6))),
+          },
+        ],
+      })
+    );
   };
 
   const handleFilesSelected = useCallback(
@@ -1146,14 +1237,25 @@ export function TallybookApp() {
     if (receipts.length === 0) return;
     const source = receipts.find((r) => !r.excluded) ?? receipts[0];
     const dupId = `R-${String(counterRef.current++).padStart(2, "0")}`;
+    const now = new Date().toISOString();
+    const dupLog = createChangeLogEntry({
+      timestamp: now,
+      byUser: activeUserRef.current,
+      action: "extracted",
+      receiptId: dupId,
+      documentLabel: source.merchant || source.fileName,
+      summary: `Re-uploaded duplicate copy of ${source.id}`,
+    });
     const dupRecord: ReceiptRecord = {
       ...source,
       id: dupId,
       excluded: false,
       userEditedFields: [],
-      createdAt: new Date().toISOString(),
+      changeLog: [dupLog],
+      createdAt: now,
     };
     setReceipts((prev) => [...prev, dupRecord]);
+    appendWorkspaceLog(dupLog);
     setActivePage("dashboard");
     setActiveTab("ledger");
     openReceipt(dupId);
@@ -1171,6 +1273,20 @@ export function TallybookApp() {
     needsFxRefresh: boolean
   ) => {
     const existing = receiptsRef.current.find((r) => r.id === receiptId);
+    const diffs = existing ? computeReceiptFieldDiffs(existing, patch) : [];
+    const editLog =
+      existing && diffs.length > 0
+        ? createChangeLogEntry({
+            byUser: activeUserRef.current,
+            action: "edited",
+            receiptId,
+            documentLabel:
+              (patch.merchant ?? existing.merchant) || existing.fileName,
+            summary: `Updated ${diffs.map((d) => d.field.toLowerCase()).join(", ")}`,
+            changes: diffs,
+          })
+        : null;
+
     const nextTarget: ReceiptRecord | null = existing
       ? {
           ...existing,
@@ -1178,6 +1294,9 @@ export function TallybookApp() {
           userEditedFields: Array.from(
             new Set([...existing.userEditedFields, ...editedFields])
           ),
+          changeLog: editLog
+            ? [...(existing.changeLog ?? []), editLog]
+            : existing.changeLog,
         }
       : null;
 
@@ -1197,9 +1316,14 @@ export function TallybookApp() {
           ...r,
           ...patch,
           userEditedFields: nextEdited,
+          changeLog: editLog ? [...(r.changeLog ?? []), editLog] : r.changeLog,
         };
       })
     );
+
+    if (editLog) {
+      appendWorkspaceLog(editLog);
+    }
 
     if (needsFxRefresh && nextTarget) {
       refreshFxForItems([nextTarget], targetCurrencyRef.current, false);
@@ -1210,9 +1334,34 @@ export function TallybookApp() {
     receiptId: string,
     patch: { paidBy?: string; splitAmong?: string[] }
   ) => {
+    const existing = receiptsRef.current.find((r) => r.id === receiptId);
+    const diffs = existing ? computeReceiptFieldDiffs(existing, patch) : [];
+    const splitLog =
+      existing && diffs.length > 0
+        ? createChangeLogEntry({
+            byUser: activeUserRef.current,
+            action: "split_updated",
+            receiptId,
+            documentLabel: existing.merchant || existing.fileName,
+            summary: `Updated split assignment`,
+            changes: diffs,
+          })
+        : null;
+
     setReceipts((prev) =>
-      prev.map((r) => (r.id === receiptId ? { ...r, ...patch } : r))
+      prev.map((r) =>
+        r.id === receiptId
+          ? {
+              ...r,
+              ...patch,
+              changeLog: splitLog
+                ? [...(r.changeLog ?? []), splitLog]
+                : r.changeLog,
+            }
+          : r
+      )
     );
+    if (splitLog) appendWorkspaceLog(splitLog);
   };
 
   const handleBulkUpdateSplit = (
@@ -1221,15 +1370,94 @@ export function TallybookApp() {
   ) => {
     if (receiptIds.length === 0) return;
     const idSet = new Set(receiptIds);
+    const bulkSummary = patch.paidBy
+      ? `Bulk assigned payer to ${patch.paidBy} across ${receiptIds.length} receipts`
+      : `Bulk updated split members (${patch.splitAmong?.join(", ") || ""}) across ${receiptIds.length} receipts`;
+    const logTime = new Date().toISOString();
+
+    const perReceiptLog = new Map<string, DocumentChangeLog>();
+    for (const r of receiptsRef.current) {
+      if (!idSet.has(r.id)) continue;
+      const diffs = computeReceiptFieldDiffs(r, patch);
+      if (diffs.length > 0) {
+        perReceiptLog.set(
+          r.id,
+          createChangeLogEntry({
+            timestamp: logTime,
+            byUser: activeUserRef.current,
+            action: "split_updated",
+            receiptId: r.id,
+            documentLabel: r.merchant || r.fileName,
+            summary: patch.paidBy
+              ? `Bulk assigned payer to ${patch.paidBy}`
+              : `Bulk updated split members`,
+            changes: diffs,
+          })
+        );
+      }
+    }
+
     setReceipts((prev) =>
-      prev.map((r) => (idSet.has(r.id) ? { ...r, ...patch } : r))
+      prev.map((r) => {
+        if (!idSet.has(r.id)) return r;
+        const entry = perReceiptLog.get(r.id);
+        return {
+          ...r,
+          ...patch,
+          changeLog: entry ? [...(r.changeLog ?? []), entry] : r.changeLog,
+        };
+      })
     );
+
+    if (perReceiptLog.size > 0) {
+      appendWorkspaceLog(
+        createChangeLogEntry({
+          timestamp: logTime,
+          byUser: activeUserRef.current,
+          action: "split_updated",
+          documentLabel: `${perReceiptLog.size} receipt${perReceiptLog.size === 1 ? "" : "s"}`,
+          summary: bulkSummary,
+        })
+      );
+    }
   };
 
   const handleToggleExclude = (id: string) => {
+    const existing = receiptsRef.current.find((r) => r.id === id);
+    const nextExcluded = existing ? !existing.excluded : true;
+    const toggleLog = existing
+      ? createChangeLogEntry({
+          byUser: activeUserRef.current,
+          action: nextExcluded ? "excluded" : "included",
+          receiptId: id,
+          documentLabel: existing.merchant || existing.fileName,
+          summary: nextExcluded
+            ? "Excluded receipt from report totals"
+            : "Included receipt back into report totals",
+          changes: [
+            {
+              field: "Status",
+              before: existing.excluded ? "Excluded" : "Included",
+              after: nextExcluded ? "Excluded" : "Included",
+            },
+          ],
+        })
+      : null;
+
     setReceipts((prev) =>
-      prev.map((r) => (r.id === id ? { ...r, excluded: !r.excluded } : r))
+      prev.map((r) =>
+        r.id === id
+          ? {
+              ...r,
+              excluded: !r.excluded,
+              changeLog: toggleLog
+                ? [...(r.changeLog ?? []), toggleLog]
+                : r.changeLog,
+            }
+          : r
+      )
     );
+    if (toggleLog) appendWorkspaceLog(toggleLog);
   };
 
   const requestDeleteReceipt = (id: string) => {
@@ -1251,6 +1479,15 @@ export function TallybookApp() {
           thumbnailsRef.current.delete(target.fileHash);
         }
         setReceipts((prev) => prev.filter((r) => r.id !== id));
+        appendWorkspaceLog(
+          createChangeLogEntry({
+            byUser: activeUserRef.current,
+            action: "deleted",
+            receiptId: id,
+            documentLabel: target?.merchant || target?.fileName || id,
+            summary: `Deleted receipt ${id} from ledger`,
+          })
+        );
         if (selectedId === id) {
           setSelectedId(null);
           setInspectorOpen(false);
@@ -1296,6 +1533,8 @@ export function TallybookApp() {
     setJobs([]);
     setReceipts([]);
     receiptsRef.current = [];
+    setChangeLogs([]);
+    changeLogsRef.current = [];
     setAgreedRates({});
     setSelectedId(null);
     setInspectorOpen(false);
@@ -1333,7 +1572,7 @@ export function TallybookApp() {
 
   const handleExportPdf = async (): Promise<boolean> => {
     try {
-      await downloadPdfReport(auditedReceipts, summary, split);
+      await downloadPdfReport(auditedReceipts, summary, split, changeLogs);
       setMobileMenuOpen(false);
       return true;
     } catch {
@@ -1930,8 +2169,58 @@ export function TallybookApp() {
               onChangeCurrency={handleCurrencyChange}
               onSetAgreedRate={handleSetAgreedRate}
               onChangePolicy={(next) => {
+                const prev = policyRef.current;
                 setPolicyCustomized(true);
                 setPolicy(next);
+                const changes: Array<{ field: string; before: string; after: string }> = [];
+                if (prev.enabled !== next.enabled) {
+                  changes.push({
+                    field: "Policy checks",
+                    before: prev.enabled ? "Active" : "Paused",
+                    after: next.enabled ? "Active" : "Paused",
+                  });
+                }
+                if (prev.maxMealAmount !== next.maxMealAmount) {
+                  changes.push({
+                    field: "Max meal",
+                    before: prev.maxMealAmount !== null ? String(prev.maxMealAmount) : "None",
+                    after: next.maxMealAmount !== null ? String(next.maxMealAmount) : "None",
+                  });
+                }
+                if (prev.maxReceiptAmount !== next.maxReceiptAmount) {
+                  changes.push({
+                    field: "Max receipt",
+                    before: prev.maxReceiptAmount !== null ? String(prev.maxReceiptAmount) : "None",
+                    after: next.maxReceiptAmount !== null ? String(next.maxReceiptAmount) : "None",
+                  });
+                }
+                if (prev.blockAlcohol !== next.blockAlcohol) {
+                  changes.push({
+                    field: "Block alcohol",
+                    before: prev.blockAlcohol ? "On" : "Off",
+                    after: next.blockAlcohol ? "On" : "Off",
+                  });
+                }
+                const prevKw = (prev.customFlagKeywords ?? []).join(", ");
+                const nextKw = (next.customFlagKeywords ?? []).join(", ");
+                if (prevKw !== nextKw) {
+                  changes.push({
+                    field: "Keywords",
+                    before: prevKw || "None",
+                    after: nextKw || "None",
+                  });
+                }
+                if (changes.length > 0) {
+                  appendWorkspaceLog(
+                    createChangeLogEntry({
+                      byUser: activeUserRef.current,
+                      action: "policy_updated",
+                      documentLabel: "Spending policy",
+                      summary: `Updated ${changes.map((c) => c.field.toLowerCase()).join(", ")}`,
+                      changes,
+                    })
+                  );
+                }
               }}
             />
           ) : activePage === "split" ? (
@@ -2199,6 +2488,17 @@ export function TallybookApp() {
                           />
                         ),
                       },
+                      {
+                        id: "audit",
+                        label: "Audit log",
+                        icon: (
+                          <History
+                            className="h-3.5 w-3.5"
+                            strokeWidth={1.65}
+                          />
+                        ),
+                        badge: changeLogs.length,
+                      },
                     ]}
                   />
 
@@ -2245,6 +2545,17 @@ export function TallybookApp() {
                   <SpendingCharts
                     summary={summary}
                     receipts={auditedReceipts}
+                    onSelectReceipt={openReceipt}
+                  />
+                )}
+
+                {activeTab === "audit" && (
+                  <AuditLogPanel
+                    logs={changeLogs}
+                    activeUser={activeUser}
+                    members={members}
+                    existingReceiptIds={new Set(auditedReceipts.map((r) => r.id))}
+                    onChangeActiveUser={setActiveUser}
                     onSelectReceipt={openReceipt}
                   />
                 )}

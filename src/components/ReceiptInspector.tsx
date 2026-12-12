@@ -2,8 +2,11 @@
 
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import {
+  ArrowRight,
   Check,
+  Clock,
   EyeOff,
+  History,
   Loader2,
   Maximize2,
   Minimize2,
@@ -21,6 +24,7 @@ import {
   Select,
 } from "@/components/ui/primitives";
 import { computeExpectedLineTotal } from "@/lib/audit";
+import { formatAuditTimestamp } from "@/lib/changelog";
 import { formatFxRate, formatMoney } from "@/lib/fx";
 import { formatFlagLabel } from "@/lib/labels";
 import {
@@ -752,6 +756,77 @@ export function ReceiptInspector({
                     {formatMoney(lineSum, draft.currency || receipt.currency)}
                   </span>
                 </div>
+              </div>
+            )}
+          </div>
+
+          {/* Per-Document Change History (Timestamp + By User + Field Diffs) */}
+          <div className="border-t border-[rgba(20,19,17,0.08)] pt-4">
+            <div className="mb-2.5 flex items-center justify-between">
+              <span className="inline-flex items-center gap-1.5 text-[12px] font-semibold text-[#141311]">
+                <History className="h-3.5 w-3.5 text-[#0D5C46]" strokeWidth={1.7} />
+                Document change log
+                <Badge variant="mono">{receipt.changeLog?.length ?? 0}</Badge>
+              </span>
+              <span className="font-mono text-[10.5px] text-[#7C766E]">
+                Audit trail
+              </span>
+            </div>
+
+            {!receipt.changeLog || receipt.changeLog.length === 0 ? (
+              <p className="text-[12px] text-[#7C766E]">
+                Extracted{" "}
+                {receipt.createdAt
+                  ? formatAuditTimestamp(receipt.createdAt)
+                  : "earlier"}{" "}
+                · no manual edits yet
+              </p>
+            ) : (
+              <div className="space-y-2">
+                {[...receipt.changeLog].reverse().map((entry) => (
+                  <div
+                    key={entry.id}
+                    className="rounded-lg border border-[rgba(20,19,17,0.08)] bg-[#FAF8F4] px-3 py-2 text-[11.5px]"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5">
+                        <span className="font-semibold text-[#141311]">
+                          {entry.byUser}
+                        </span>
+                        <span className="text-[#7C766E]">·</span>
+                        <span className="text-[#524E48]">{entry.summary}</span>
+                      </div>
+                      <span
+                        title={entry.timestamp}
+                        className="inline-flex items-center gap-1 font-mono text-[10.5px] tabular-nums text-[#7C766E]"
+                      >
+                        <Clock className="h-2.5 w-2.5" strokeWidth={1.7} />
+                        {formatAuditTimestamp(entry.timestamp)}
+                      </span>
+                    </div>
+                    {entry.changes && entry.changes.length > 0 && (
+                      <div className="mt-1.5 flex flex-wrap gap-1">
+                        {entry.changes.map((d, idx) => (
+                          <span
+                            key={`${entry.id}-${idx}`}
+                            className="inline-flex items-center gap-1 rounded bg-white px-1.5 py-0.5 font-mono text-[10.5px] text-[#141311]"
+                          >
+                            <span className="font-sans text-[#524E48]">
+                              {d.field}:
+                            </span>
+                            <span className="text-[#7C766E] line-through">
+                              {d.before}
+                            </span>
+                            <ArrowRight className="h-2.5 w-2.5 text-[#0D5C46]" />
+                            <span className="font-semibold text-[#0D5C46]">
+                              {d.after}
+                            </span>
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                ))}
               </div>
             )}
           </div>

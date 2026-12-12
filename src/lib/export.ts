@@ -1,5 +1,10 @@
 import { formatFxRate, getCurrencyDecimals, getMatchingFx } from "./fx";
-import type { ReceiptRecord, ReportSummary, SplitSummary } from "./types";
+import type {
+  DocumentChangeLog,
+  ReceiptRecord,
+  ReportSummary,
+  SplitSummary,
+} from "./types";
 
 const FORMULA_PREFIX_RE = /^[\s\t\r\n]*[=+\-@|]/;
 
@@ -38,10 +43,16 @@ export function generateCsvReport(
     "Paid By",
     "Flags",
     "File Name",
+    "Last Modified (UTC)",
+    "Modified By",
   ];
 
   const rows = receipts.map((r) => {
     const validFx = getMatchingFx(r, target);
+    const latestLog =
+      r.changeLog && r.changeLog.length > 0
+        ? r.changeLog[r.changeLog.length - 1]
+        : null;
     return [
       r.id,
       r.excluded ? "Excluded" : "Included",
@@ -59,6 +70,8 @@ export function generateCsvReport(
       r.paidBy,
       r.flags.map((f) => `${f.code}: ${f.message}`).join(" | "),
       r.fileName,
+      latestLog?.timestamp ?? r.createdAt ?? "",
+      latestLog?.byUser ?? r.extractionModel ?? "",
     ];
   });
 
@@ -80,6 +93,8 @@ export function generateCsvReport(
     summary.unconvertedIncludedCount > 0
       ? `${summary.unconvertedIncludedCount} receipt(s) missing FX`
       : "",
+    "",
+    "",
     "",
   ]);
 
@@ -140,7 +155,8 @@ function pdfSafeMoney(amount: number | null, currency: string | null): string {
 export async function downloadPdfReport(
   receipts: ReceiptRecord[],
   summary: ReportSummary,
-  split: SplitSummary | null
+  split: SplitSummary | null,
+  changeLogs?: DocumentChangeLog[]
 ): Promise<void> {
   const { jsPDF } = await import("jspdf");
   const autoTableModule = await import("jspdf-autotable");
@@ -315,6 +331,44 @@ export async function downloadPdfReport(
       headStyles: { fillColor: [13, 92, 70], textColor: 255, fontSize: 8.5 },
       bodyStyles: { fontSize: 8.5 },
       margin: { left: 40, right: 420 },
+    });
+  }
+
+  if (changeLogs && changeLogs.length > 0) {
+    let y = getLastY() + 26;
+    if (y > 475) {
+      doc.addPage();
+      y = 48;
+    }
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(11);
+    doc.setTextColor(23, 22, 20);
+    doc.text(
+      `Document Change Log (${changeLogs.length} event${changeLogs.length === 1 ? "" : "s"})`,
+      40,
+      y
+    );
+
+    autoTable(doc, {
+      startY: y + 8,
+      head: [["Timestamp (UTC)", "User", "Document", "Action", "Details"]],
+      body: changeLogs.slice(0, 60).map((log) => [
+        log.timestamp.slice(0, 19).replace("T", " "),
+        pdfSafeText(log.byUser),
+        pdfSafeText(log.receiptId ? `${log.receiptId} ${log.documentLabel}` : log.documentLabel),
+        log.action.replace(/_/g, " "),
+        pdfSafeText(
+          log.changes && log.changes.length > 0
+            ? log.changes
+                .map((c) => `${c.field}: ${c.before} -> ${c.after}`)
+                .join("; ")
+            : log.summary
+        ),
+      ]),
+      theme: "striped",
+      headStyles: { fillColor: [23, 22, 20], textColor: 255, fontSize: 8 },
+      bodyStyles: { fontSize: 7.5 },
+      margin: { left: 40, right: 40 },
     });
   }
 

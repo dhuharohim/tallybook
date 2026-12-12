@@ -62,6 +62,33 @@ export interface FxConversion {
   isLatestFallback?: boolean;
 }
 
+export type DocumentChangeAction =
+  | "extracted"
+  | "edited"
+  | "excluded"
+  | "included"
+  | "split_updated"
+  | "deleted"
+  | "fx_agreed"
+  | "policy_updated";
+
+export interface FieldChangeDiff {
+  field: string;
+  before: string;
+  after: string;
+}
+
+export interface DocumentChangeLog {
+  id: string;
+  timestamp: string; // ISO 8601 UTC
+  byUser: string;
+  action: DocumentChangeAction;
+  receiptId?: string;
+  documentLabel: string;
+  summary: string;
+  changes?: FieldChangeDiff[];
+}
+
 export interface ReceiptRecord {
   id: string; // e.g. R-01
   fileName: string;
@@ -98,6 +125,9 @@ export interface ReceiptRecord {
   // Bonus: split costs
   paidBy: string;
   splitAmong: string[];
+
+  // Per-document immutable change log (timestamp + actor + field diffs)
+  changeLog?: DocumentChangeLog[];
 
   createdAt: string;
 }

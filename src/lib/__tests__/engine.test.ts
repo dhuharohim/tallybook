@@ -1,5 +1,6 @@
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import { auditAllReceipts, checkLineItemMismatch } from "../audit";
+import { computeReceiptFieldDiffs, createChangeLogEntry } from "../changelog";
 import { computeReportSummary, filterReceipts } from "../analytics";
 import { generateCsvReport } from "../export";
 import {
@@ -548,5 +549,40 @@ describe("Input & chat history security sanitization", () => {
     const summary = computeReportSummary([audited], "USD");
     const csv = generateCsvReport([audited], summary);
     expect(csv).toContain("' =HYPERLINK");
+  });
+
+  it("records timestamped per-field document diffs by user and includes audit columns in CSV export", () => {
+    const before = makeReceipt({
+      id: "R-05",
+      merchant: "The Crown & Anchor",
+      total: 43.4,
+      paidBy: "Alex",
+    });
+    const diffs = computeReceiptFieldDiffs(before, {
+      total: 38.4,
+      paidBy: "Sam",
+    });
+    expect(diffs).toEqual([
+      { field: "Total", before: "43.4", after: "38.4" },
+      { field: "Paid by", before: "Alex", after: "Sam" },
+    ]);
+
+    const log = createChangeLogEntry({
+      byUser: "Dhuha",
+      action: "edited",
+      receiptId: "R-05",
+      documentLabel: "The Crown & Anchor",
+      summary: "Updated total, paid by",
+      changes: diffs,
+      timestamp: "2026-12-13T02:15:00.000Z",
+    });
+    expect(log.byUser).toBe("Dhuha");
+    expect(log.timestamp).toBe("2026-12-13T02:15:00.000Z");
+
+    const updated = { ...before, total: 38.4, paidBy: "Sam", changeLog: [log] };
+    const summary = computeReportSummary([updated], "USD");
+    const csv = generateCsvReport([updated], summary);
+    expect(csv).toContain("Last Modified (UTC),Modified By");
+    expect(csv).toContain("2026-12-13T02:15:00.000Z,Dhuha");
   });
 });
