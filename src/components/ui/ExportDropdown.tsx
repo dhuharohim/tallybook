@@ -19,6 +19,7 @@ interface ExportDropdownProps {
   align?: "left" | "right";
   direction?: "up" | "down";
   size?: "sm" | "md";
+  surface?: "light" | "dark";
   fullWidth?: boolean;
   className?: string;
 }
@@ -33,6 +34,7 @@ export function ExportDropdown({
   align = "right",
   direction = "down",
   size = "sm",
+  surface = "light",
   fullWidth = false,
   className,
 }: ExportDropdownProps) {
@@ -229,7 +231,9 @@ export function ExportDropdown({
           size === "sm" ? "h-8 px-3 text-[12px]" : "h-9 px-3.5 text-[13px]",
           justDone
             ? "border-[#0D5C46] bg-[#0D5C46] text-white shadow-[0_2px_8px_rgba(13,92,70,0.28)]"
-            : "border-[#141311] bg-[#141311] text-white shadow-[0_1px_0_rgba(255,255,255,0.16)_inset,0_1px_2px_rgba(20,19,17,0.16)] hover:bg-[#272522]"
+            : surface === "dark"
+              ? "border-[#E9C77B]/40 bg-[#F3EAD6] text-[#0B3328] shadow-[0_1px_0_rgba(255,255,255,0.6)_inset,0_2px_6px_rgba(0,0,0,0.22)] hover:bg-[#FAF4E8]"
+              : "border-[#141311] bg-[#141311] text-white shadow-[0_1px_0_rgba(255,255,255,0.16)_inset,0_1px_2px_rgba(20,19,17,0.16)] hover:bg-[#272522]"
         )}
       >
         <span className="inline-flex items-center gap-1.5">

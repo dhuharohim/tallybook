@@ -1348,18 +1348,35 @@ export function TallybookApp() {
     k.endsWith(`->${targetCurrency.toUpperCase()}`)
   ).length;
 
+  const ledgerPeriodLabel = useMemo(() => {
+    const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    const validDates = auditedReceipts
+      .filter((r) => !r.excluded && r.date && /^\d{4}-\d{2}-\d{2}$/.test(r.date))
+      .map((r) => r.date!)
+      .sort();
+    if (validDates.length === 0) return null;
+    const fmt = (iso: string) => {
+      const [y, m] = iso.split("-");
+      const mi = Number(m) - 1;
+      return mi >= 0 && mi < 12 ? `${months[mi]} ${y}` : iso.slice(0, 7);
+    };
+    const first = fmt(validDates[0]);
+    const last = fmt(validDates[validDates.length - 1]);
+    return first === last ? first : `${first} – ${last}`;
+  }, [auditedReceipts]);
+
   const pageHeader: Record<ActivePage, { title: string; subtitle: string }> = {
     dashboard: {
       title: "Expense dashboard",
-      subtitle: "Upload receipts, audit anomalies, and analyze spending trends",
+      subtitle: "Audit receipts, reconcile historical FX, and review spending",
     },
     split: {
       title: "Split costs",
-      subtitle: "Assign payers in bulk and calculate minimum team settlement transfers",
+      subtitle: "Assign payers in bulk and compute minimum team settlements",
     },
     settings: {
       title: "FX & policy settings",
-      subtitle: "Manage daily vs agreed exchange rates, spending caps, and custom flag keywords",
+      subtitle: "Configure daily vs agreed rates, caps, and restricted keywords",
     },
   };
 
@@ -1390,172 +1407,222 @@ export function TallybookApp() {
         </div>
       </div>
 
-      {/* Desktop Left Sidebar: 3 Distinct Modules + Quick Actions Group */}
-      <aside className="hidden lg:sticky lg:top-0 lg:flex lg:h-screen lg:w-[244px] lg:shrink-0 lg:flex-col lg:border-r lg:border-[rgba(20,19,17,0.09)] lg:bg-white">
-        {/* Brand Header */}
-        <div className="flex h-15 items-center justify-between border-b border-[rgba(20,19,17,0.08)] px-4">
+      {/* Desktop Left Sidebar: Archival Deep Forest Ledger Spine */}
+      <aside className="relative hidden lg:sticky lg:top-0 lg:flex lg:h-screen lg:w-[256px] lg:shrink-0 lg:flex-col lg:overflow-hidden lg:border-r lg:border-[#07261E] lg:bg-gradient-to-b lg:from-[#0B3B2E] lg:via-[#0A3429] lg:to-[#082A21] lg:text-[#F7F5EF]">
+        {/* Quiet Archival Tally Watermark along lower spine */}
+        <svg
+          aria-hidden="true"
+          viewBox="0 0 180 120"
+          fill="none"
+          className="pointer-events-none absolute -right-4 bottom-24 h-36 w-48 text-[#E9C77B]/[0.055]"
+        >
+          <g stroke="currentColor" strokeWidth="2.4" strokeLinecap="round">
+            <path d="M24 24v64M42 24v64M60 24v64M78 24v64" />
+            <path d="M14 78L88 32" />
+            <path d="M112 24v64M130 24v64M148 24v64M166 24v64" />
+            <path d="M102 78L176 32" />
+          </g>
+        </svg>
+
+        {/* Brand Masthead */}
+        <div className="relative z-10 flex h-16 items-center justify-between border-b border-white/[0.09] px-4">
           <div className="flex items-center gap-2.5">
-            <TallyMark className="h-7 w-7" />
+            <TallyMark inverted className="h-8 w-8 border-white/20 bg-white/[0.09]" />
             <div>
-              <div className="text-[15px] font-semibold leading-none tracking-[-0.02em] text-[#141311]">
+              <div className="text-[15px] font-semibold leading-none tracking-[-0.02em] text-[#FAF8F4]">
                 Tallybook
               </div>
-              <div className="mt-0.5 font-mono text-[10px] tracking-[0.04em] text-[#7C766E]">
-                EXPENSE LEDGER
+              <div className="mt-1 font-mono text-[10.5px] text-[#E9C77B]/85">
+                Expense folio
               </div>
             </div>
           </div>
-          <Badge variant="mono">{targetCurrency}</Badge>
+          <span className="rounded-md border border-white/12 bg-white/[0.06] px-1.5 py-0.5 font-mono text-[10.5px] font-medium text-[#E9C77B]">
+            {targetCurrency}
+          </span>
+        </div>
+
+        {/* Live Folio Ledger Summary Strip */}
+        <div className="relative z-10 px-3 pt-3.5">
+          <div className="rounded-xl border border-white/[0.09] bg-black/22 px-3 py-2.5">
+            <div className="flex items-center justify-between text-[11px] text-white/60">
+              <span>Reportable balance</span>
+              <span className="font-mono tabular-nums text-white/75">
+                {summary.includedCount}/{summary.totalCount}
+              </span>
+            </div>
+            <div className="mt-1 truncate font-mono text-[16px] font-semibold tracking-[-0.02em] tabular-nums text-[#FAF8F4]">
+              {formatMoney(summary.totalConverted, targetCurrency)}
+            </div>
+            <div className="mt-1.5 flex items-center gap-1.5 text-[11px]">
+              <span
+                className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                  summary.errorFlagCount > 0
+                    ? "bg-[#F87171]"
+                    : summary.warningFlagCount > 0
+                      ? "bg-[#E9C77B]"
+                      : "bg-[#34D399]"
+                }`}
+              />
+              <span className="truncate text-white/70">
+                {summary.totalCount === 0
+                  ? "Ready for receipts"
+                  : summary.errorFlagCount > 0
+                    ? `${summary.errorFlagCount} audit issue${summary.errorFlagCount === 1 ? "" : "s"}`
+                    : summary.warningFlagCount > 0
+                      ? `${summary.warningFlagCount} warning${summary.warningFlagCount === 1 ? "" : "s"}`
+                      : "Ledger reconciled"}
+              </span>
+            </div>
+          </div>
         </div>
 
         {/* Distinct Module Navigation */}
-        <div className="flex-1 space-y-5 overflow-y-auto px-3 py-4">
+        <div className="relative z-10 flex-1 space-y-5 overflow-y-auto px-3 py-4">
           <div>
-            <div className="mb-1.5 px-2.5 text-[11px] font-medium text-[#7C766E]">
-              Modules
+            <div className="mb-1.5 px-2.5 text-[11px] font-medium text-white/45">
+              Workspace
             </div>
             <nav aria-label="Primary pages" className="space-y-1">
-              <button
-                type="button"
-                onClick={() => setActivePage("dashboard")}
-                className={`flex h-9 w-full cursor-pointer items-center justify-between rounded-lg px-2.5 text-[13px] font-medium transition-colors duration-150 ${
-                  activePage === "dashboard"
-                    ? "bg-[#EBF6F2] text-[#0D5C46]"
-                    : "text-[#524E48] hover:bg-[#FAF8F4] hover:text-[#141311]"
-                }`}
-              >
-                <span className="inline-flex items-center gap-2.5">
-                  <LayoutDashboard
-                    className={`h-4 w-4 ${
-                      activePage === "dashboard"
-                        ? "text-[#0D5C46]"
-                        : "text-[#7C766E]"
-                    }`}
-                    strokeWidth={1.65}
-                  />
-                  Dashboard
-                </span>
-                {auditedReceipts.length > 0 && (
-                  <span
-                    className={`rounded-full px-1.5 py-0.5 font-mono text-[11px] leading-none tabular-nums ${
-                      activePage === "dashboard"
-                        ? "bg-white text-[#0D5C46] shadow-[0_1px_1px_rgba(13,92,70,0.08)]"
-                        : "bg-[#F4F2EC] text-[#7C766E]"
-                    }`}
-                  >
-                    {auditedReceipts.length}
-                  </span>
-                )}
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setActivePage("split")}
-                className={`flex h-9 w-full cursor-pointer items-center justify-between rounded-lg px-2.5 text-[13px] font-medium transition-colors duration-150 ${
-                  activePage === "split"
-                    ? "bg-[#EBF6F2] text-[#0D5C46]"
-                    : "text-[#524E48] hover:bg-[#FAF8F4] hover:text-[#141311]"
-                }`}
-              >
-                <span className="inline-flex items-center gap-2.5">
-                  <Users
-                    className={`h-4 w-4 ${
-                      activePage === "split"
-                        ? "text-[#0D5C46]"
-                        : "text-[#7C766E]"
-                    }`}
-                    strokeWidth={1.65}
-                  />
-                  Split costs
-                </span>
-                {split.transfers.length > 0 && (
-                  <span
-                    className={`rounded-full px-1.5 py-0.5 font-mono text-[11px] leading-none tabular-nums ${
-                      activePage === "split"
-                        ? "bg-white text-[#0D5C46] shadow-[0_1px_1px_rgba(13,92,70,0.08)]"
-                        : "bg-[#F4F2EC] text-[#7C766E]"
+              {(
+                [
+                  {
+                    id: "dashboard",
+                    label: "Dashboard",
+                    icon: LayoutDashboard,
+                    badge:
+                      auditedReceipts.length > 0
+                        ? String(auditedReceipts.length)
+                        : null,
+                    badgeTone: "neutral" as const,
+                  },
+                  {
+                    id: "split",
+                    label: "Split costs",
+                    icon: Users,
+                    badge:
+                      split.transfers.length > 0
+                        ? String(split.transfers.length)
+                        : null,
+                    badgeTone: "neutral" as const,
+                  },
+                  {
+                    id: "settings",
+                    label: "FX & Policy",
+                    icon: SlidersHorizontal,
+                    badge:
+                      summary.policyViolationCount > 0
+                        ? String(summary.policyViolationCount)
+                        : customRateCount > 0
+                          ? `${customRateCount} FX`
+                          : null,
+                    badgeTone:
+                      summary.policyViolationCount > 0
+                        ? ("warning" as const)
+                        : ("brass" as const),
+                  },
+                ] as const
+              ).map((item) => {
+                const Icon = item.icon;
+                const active = activePage === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => setActivePage(item.id)}
+                    className={`relative flex h-9 w-full cursor-pointer items-center justify-between rounded-lg px-2.5 text-[13px] font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E9C77B]/50 ${
+                      active
+                        ? "border border-white/[0.12] bg-white/[0.11] text-[#FAF8F4] shadow-[0_1px_2px_rgba(0,0,0,0.16)]"
+                        : "border border-transparent text-white/70 hover:bg-white/[0.06] hover:text-[#FAF8F4]"
                     }`}
                   >
-                    {split.transfers.length}
-                  </span>
-                )}
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setActivePage("settings")}
-                className={`flex h-9 w-full cursor-pointer items-center justify-between rounded-lg px-2.5 text-[13px] font-medium transition-colors duration-150 ${
-                  activePage === "settings"
-                    ? "bg-[#EBF6F2] text-[#0D5C46]"
-                    : "text-[#524E48] hover:bg-[#FAF8F4] hover:text-[#141311]"
-                }`}
-              >
-                <span className="inline-flex items-center gap-2.5">
-                  <SlidersHorizontal
-                    className={`h-4 w-4 ${
-                      activePage === "settings"
-                        ? "text-[#0D5C46]"
-                        : "text-[#7C766E]"
-                    }`}
-                    strokeWidth={1.65}
-                  />
-                  FX &amp; Policy
-                </span>
-                {summary.policyViolationCount > 0 ? (
-                  <Badge variant="warning">{summary.policyViolationCount}</Badge>
-                ) : customRateCount > 0 ? (
-                  <Badge variant="brand">{customRateCount} FX</Badge>
-                ) : null}
-              </button>
+                    {active && (
+                      <span
+                        aria-hidden="true"
+                        className="absolute top-1.5 bottom-1.5 left-0 w-[3px] rounded-r-full bg-[#E9C77B]"
+                      />
+                    )}
+                    <span className="inline-flex items-center gap-2.5">
+                      <Icon
+                        className={`h-4 w-4 ${
+                          active ? "text-[#E9C77B]" : "text-white/50"
+                        }`}
+                        strokeWidth={1.65}
+                      />
+                      {item.label}
+                    </span>
+                    {item.badge && (
+                      <span
+                        className={`rounded-md px-1.5 py-0.5 font-mono text-[10.5px] leading-none tabular-nums ${
+                          item.badgeTone === "warning"
+                            ? "bg-[#E9C77B]/20 text-[#F4D799]"
+                            : item.badgeTone === "brass"
+                              ? "bg-[#34D399]/18 text-[#A7F3D0]"
+                              : active
+                                ? "bg-white/15 text-[#FAF8F4]"
+                                : "bg-white/[0.07] text-white/60"
+                        }`}
+                      >
+                        {item.badge}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
             </nav>
           </div>
 
-          <div className="border-t border-[rgba(20,19,17,0.08)] pt-4">
-            <div className="mb-1.5 px-2.5 text-[11px] font-medium text-[#7C766E]">
+          <div className="border-t border-white/[0.09] pt-4">
+            <div className="mb-1.5 px-2.5 text-[11px] font-medium text-white/45">
               Analyst
             </div>
             <button
               type="button"
               onClick={() => setQaOpen((v) => !v)}
-              className="flex h-9 w-full cursor-pointer items-center justify-between rounded-lg border border-[#0D5C46]/20 bg-[#FAF8F4] px-2.5 text-[13px] font-medium text-[#141311] transition-colors duration-150 hover:border-[#0D5C46]/40 hover:bg-[#EBF6F2]/70"
+              className={`flex h-9 w-full cursor-pointer items-center justify-between rounded-lg border px-2.5 text-[13px] font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E9C77B]/50 ${
+                qaOpen
+                  ? "border-[#E9C77B]/45 bg-[#E9C77B]/15 text-[#FAF8F4]"
+                  : "border-white/[0.11] bg-white/[0.05] text-[#FAF8F4] hover:border-[#E9C77B]/35 hover:bg-white/[0.09]"
+              }`}
             >
               <span className="inline-flex items-center gap-2.5">
                 <MessageSquareText
-                  className="h-4 w-4 text-[#0D5C46]"
+                  className="h-4 w-4 text-[#E9C77B]"
                   strokeWidth={1.65}
                 />
                 Ask Tally AI
               </span>
               {qaStreaming ? (
-                <span className="h-2 w-2 rounded-full bg-[#0D5C46]" />
+                <span className="h-2 w-2 rounded-full bg-[#34D399]" />
               ) : (
-                <span className="font-mono text-[10px] text-[#0D5C46]">
-                  Chat
+                <span className="rounded border border-white/15 bg-black/20 px-1.5 py-0.5 font-mono text-[10px] text-[#E9C77B]">
+                  AI
                 </span>
               )}
             </button>
           </div>
         </div>
 
-        {/* Unified Quick Actions Group: Currency Picker + Animated Export Dropdown + Clear Workspace */}
-        <div className="border-t border-[rgba(20,19,17,0.08)] bg-[#FAF8F4] p-3">
+        {/* Unified Quick Actions Folio */}
+        <div className="relative z-10 border-t border-white/[0.09] bg-black/20 p-3">
           <div className="mb-2 flex items-center justify-between px-1">
-            <span className="text-[11px] font-semibold uppercase tracking-[0.04em] text-[#7C766E]">
-              Quick actions
+            <span className="text-[11px] font-medium text-white/55">
+              Report controls
             </span>
             {isRefreshingFx && (
               <RefreshCw
-                className="h-3 w-3 animate-spin text-[#0D5C46]"
+                className="h-3 w-3 animate-spin text-[#E9C77B]"
                 strokeWidth={1.75}
               />
             )}
           </div>
 
-          <div className="space-y-2 rounded-xl border border-[rgba(20,19,17,0.08)] bg-white p-2.5 shadow-[0_1px_2px_rgba(20,19,17,0.03)]">
+          <div className="space-y-2 rounded-xl border border-white/[0.09] bg-white/[0.04] p-2.5">
             <CurrencyPicker
               value={targetCurrency}
               onChange={handleCurrencyChange}
               loading={isRefreshingFx}
+              surface="dark"
               align="left"
               direction="up"
               ariaLabel="Report currency"
@@ -1565,6 +1632,7 @@ export function TallybookApp() {
               disabled={auditedReceipts.length === 0}
               onExportCsv={handleExportCsv}
               onExportPdf={handleExportPdf}
+              surface="dark"
               align="left"
               direction="up"
               size="md"
@@ -1572,72 +1640,96 @@ export function TallybookApp() {
             />
 
             {auditedReceipts.length > 0 && (
-              <Button
+              <button
                 type="button"
-                variant="ghost"
-                size="xs"
                 onClick={requestClearAll}
-                className="w-full text-[#7C766E] hover:bg-[#FEF2F2] hover:text-[#B91C1C]"
+                className="inline-flex h-7 w-full cursor-pointer items-center justify-center gap-1.5 rounded-md text-[12px] font-medium text-white/60 transition-colors hover:bg-[#DC2626]/20 hover:text-[#FCA5A5]"
               >
                 <RotateCcw className="h-3 w-3" strokeWidth={1.65} />
                 Clear workspace
-              </Button>
+              </button>
             )}
           </div>
 
-          <div className="pt-2 text-center font-mono text-[10px] text-[#7C766E]">
-            Historical FX · 150+ currencies
+          <div className="pt-2 text-center font-mono text-[10px] text-white/45">
+            ECB historical FX · 150+ currencies
           </div>
         </div>
       </aside>
 
       {/* Main Content Shell */}
       <div className="flex min-w-0 flex-1 flex-col">
-        {/* Mobile & Tablet Top Header (<lg) */}
-        <header className="sticky top-0 z-30 border-b border-[rgba(20,19,17,0.09)] bg-white/95 backdrop-blur-sm lg:hidden">
-          <div className="flex h-14 items-center justify-between gap-2 px-4">
-            <div className="flex items-center gap-2.5">
-              <TallyMark className="h-7 w-7" />
-              <span className="text-[15px] font-semibold tracking-[-0.02em] text-[#141311]">
-                Tallybook
-              </span>
+        {/* Mobile & Tablet Archival Forest Masthead (<lg) */}
+        <header className="sticky top-0 z-30 border-b border-[rgba(20,19,17,0.1)] bg-[#0A362A] text-[#FAF8F4] shadow-[0_2px_10px_rgba(10,54,42,0.14)] lg:hidden">
+          <div className="flex h-14 items-center justify-between gap-2 px-3.5 sm:px-4">
+            <div className="flex min-w-0 items-center gap-2.5">
+              <TallyMark inverted className="h-7 w-7 border-white/20 bg-white/10" />
+              <div className="min-w-0">
+                <span className="block truncate text-[15px] font-semibold leading-none tracking-[-0.02em] text-[#FAF8F4]">
+                  Tallybook
+                </span>
+                <span className="mt-0.5 block truncate font-mono text-[10px] text-[#E9C77B]/85">
+                  {summary.totalCount > 0
+                    ? `${formatMoney(summary.totalConverted, targetCurrency)}`
+                    : "Expense folio"}
+                </span>
+              </div>
             </div>
 
-            <div className="flex items-center gap-2">
-              <div className="w-[106px]">
+            <div className="flex shrink-0 items-center gap-2">
+              <div className="w-[104px]">
                 <CurrencyPicker
                   value={targetCurrency}
                   onChange={handleCurrencyChange}
                   loading={isRefreshingFx}
                   compact
+                  surface="dark"
                   align="right"
                   ariaLabel="Report currency"
                 />
               </div>
 
-              <Button
+              <button
                 type="button"
-                variant="secondary"
-                size="icon"
                 onClick={() => setMobileMenuOpen((v) => !v)}
                 aria-label="Toggle quick actions menu"
+                aria-expanded={mobileMenuOpen}
+                className="inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg border border-white/14 bg-white/[0.08] text-[#FAF8F4] transition-colors hover:bg-white/[0.14] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E9C77B]/50"
               >
                 {mobileMenuOpen ? (
-                  <X className="h-4 w-4" strokeWidth={1.65} />
+                  <X className="h-4 w-4" strokeWidth={1.75} />
                 ) : (
-                  <Menu className="h-4 w-4" strokeWidth={1.65} />
+                  <Menu className="h-4 w-4" strokeWidth={1.75} />
                 )}
-              </Button>
+              </button>
             </div>
           </div>
 
-          {/* Mobile 3-Module Switcher Strip */}
-          <div className="grid grid-cols-3 gap-1 border-t border-[rgba(20,19,17,0.06)] bg-[#FAF8F4] px-3 py-1.5">
+          {/* Mobile 3-Module Ledger Strip */}
+          <div className="grid grid-cols-3 border-t border-white/[0.08] bg-[#FAF8F4] px-2 text-[#141311]">
             {(
               [
-                { id: "dashboard", label: "Dashboard", icon: LayoutDashboard },
-                { id: "split", label: "Split costs", icon: Users },
-                { id: "settings", label: "FX & Policy", icon: SlidersHorizontal },
+                {
+                  id: "dashboard",
+                  label: "Dashboard",
+                  icon: LayoutDashboard,
+                  count: auditedReceipts.length > 0 ? auditedReceipts.length : null,
+                },
+                {
+                  id: "split",
+                  label: "Split costs",
+                  icon: Users,
+                  count: split.transfers.length > 0 ? split.transfers.length : null,
+                },
+                {
+                  id: "settings",
+                  label: "FX & Policy",
+                  icon: SlidersHorizontal,
+                  count:
+                    summary.policyViolationCount > 0
+                      ? summary.policyViolationCount
+                      : null,
+                },
               ] as const
             ).map((item) => {
               const Icon = item.icon;
@@ -1647,14 +1739,34 @@ export function TallybookApp() {
                   key={item.id}
                   type="button"
                   onClick={() => setActivePage(item.id)}
-                  className={`inline-flex h-8 items-center justify-center gap-1.5 rounded-lg text-[12px] font-medium transition-colors ${
-                    active
-                      ? "bg-white text-[#0D5C46] shadow-[0_1px_2px_rgba(20,19,17,0.08)]"
-                      : "text-[#524E48]"
+                  className={`relative inline-flex h-10 cursor-pointer items-center justify-center gap-1.5 px-1 text-[12px] font-medium transition-colors ${
+                    active ? "text-[#0D5C46]" : "text-[#524E48]"
                   }`}
                 >
-                  <Icon className="h-3.5 w-3.5" strokeWidth={1.7} />
+                  <Icon
+                    className={`h-3.5 w-3.5 shrink-0 ${
+                      active ? "text-[#0D5C46]" : "text-[#7C766E]"
+                    }`}
+                    strokeWidth={1.75}
+                  />
                   <span className="truncate">{item.label}</span>
+                  {item.count !== null && (
+                    <span
+                      className={`rounded-full px-1.5 py-0.5 font-mono text-[10px] leading-none tabular-nums ${
+                        active
+                          ? "bg-[#EBF6F2] font-semibold text-[#0D5C46]"
+                          : "bg-[rgba(20,19,17,0.06)] text-[#7C766E]"
+                      }`}
+                    >
+                      {item.count}
+                    </span>
+                  )}
+                  {active && (
+                    <span
+                      aria-hidden="true"
+                      className="absolute right-2.5 bottom-0 left-2.5 h-[2.5px] rounded-t-full bg-[#0D5C46]"
+                    />
+                  )}
                 </button>
               );
             })}
@@ -1662,14 +1774,14 @@ export function TallybookApp() {
 
           {/* Animated Mobile Quick Actions Bar */}
           <div
-            className={`grid transition-[grid-template-rows,opacity] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+            className={`grid bg-[#FAF8F4] text-[#141311] transition-[grid-template-rows,opacity] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] ${
               mobileMenuOpen
                 ? "grid-rows-[1fr] opacity-100"
                 : "grid-rows-[0fr] opacity-0"
             }`}
           >
             <div className="overflow-hidden">
-              <div className="flex items-center gap-2 border-t border-[rgba(20,19,17,0.08)] bg-white px-4 py-3">
+              <div className="flex items-center gap-2 border-t border-[rgba(20,19,17,0.08)] bg-white px-3.5 py-3">
                 <ExportDropdown
                   disabled={auditedReceipts.length === 0}
                   onExportCsv={handleExportCsv}
@@ -1696,31 +1808,104 @@ export function TallybookApp() {
           </div>
         </header>
 
-        {/* Desktop Context Top Bar */}
-        <div className="sticky top-0 z-20 hidden h-15 items-center justify-between border-b border-[rgba(20,19,17,0.08)] bg-white/85 px-6 backdrop-blur-sm lg:flex">
-          <div className="flex items-baseline gap-3">
-            <h1 className="text-[16px] font-semibold tracking-[-0.02em] text-[#141311]">
-              {pageHeader[activePage].title}
-            </h1>
-            <span className="text-[12px] text-[#7C766E]">
-              {pageHeader[activePage].subtitle}
-            </span>
+        {/* Desktop Archival Running Header */}
+        <div className="sticky top-0 z-20 hidden h-16 items-center justify-between border-t-2 border-b border-t-[#0D5C46] border-b-[rgba(20,19,17,0.09)] bg-[#FAF8F4]/92 px-6 backdrop-blur-md lg:flex">
+          <div className="flex min-w-0 items-center gap-3">
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <span className="font-mono text-[11px] text-[#7C766E]">
+                  Folio
+                </span>
+                <span className="text-[#C8C2B6]">/</span>
+                <h1 className="text-[15px] font-semibold tracking-[-0.015em] text-[#141311]">
+                  {pageHeader[activePage].title}
+                </h1>
+                {ledgerPeriodLabel && (
+                  <span className="rounded-md border border-[rgba(20,19,17,0.1)] bg-white px-2 py-0.5 font-mono text-[11px] text-[#524E48]">
+                    {ledgerPeriodLabel}
+                  </span>
+                )}
+              </div>
+              <p className="mt-0.5 truncate text-[12px] text-[#7C766E]">
+                {pageHeader[activePage].subtitle}
+              </p>
+            </div>
           </div>
 
-          <div className="flex items-center gap-2">
-            {isRefreshingFx && (
-              <Badge variant="brand">
-                <RefreshCw className="h-3 w-3 animate-spin" strokeWidth={1.75} />
-                Converting to {targetCurrency}...
-              </Badge>
-            )}
-            <Badge variant="neutral" dot>
-              {summary.includedCount} included · {targetCurrency}
-            </Badge>
+          <div className="flex shrink-0 items-center gap-2.5">
+            {/* Structured Ledger Status Strip */}
+            <div className="inline-flex h-8 items-center divide-x divide-[rgba(20,19,17,0.09)] rounded-lg border border-[rgba(20,19,17,0.1)] bg-white text-[12px] shadow-[0_1px_2px_rgba(20,19,17,0.03)]">
+              <button
+                type="button"
+                onClick={() => {
+                  setActivePage("dashboard");
+                  setActiveTab("ledger");
+                }}
+                className="inline-flex h-full cursor-pointer items-center gap-1.5 px-3 font-medium text-[#141311] transition-colors hover:bg-[#FAF8F4]"
+                title="View audit status in ledger"
+              >
+                <span
+                  className={`h-1.5 w-1.5 rounded-full ${
+                    summary.errorFlagCount > 0
+                      ? "bg-[#C82829]"
+                      : summary.warningFlagCount > 0
+                        ? "bg-[#D97706]"
+                        : "bg-[#117A4B]"
+                  }`}
+                />
+                <span className="font-mono text-[11.5px] tabular-nums">
+                  {summary.errorFlagCount > 0
+                    ? `${summary.errorFlagCount} issue${summary.errorFlagCount === 1 ? "" : "s"}`
+                    : summary.includedCount > 0
+                      ? `${summary.includedCount} verified`
+                      : "Empty"}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setActivePage("settings")}
+                className="inline-flex h-full cursor-pointer items-center gap-1.5 px-3 font-mono text-[11.5px] text-[#524E48] transition-colors hover:bg-[#FAF8F4] hover:text-[#141311]"
+                title="Open FX & Policy settings"
+              >
+                {isRefreshingFx ? (
+                  <>
+                    <RefreshCw
+                      className="h-3 w-3 animate-spin text-[#0D5C46]"
+                      strokeWidth={2}
+                    />
+                    <span className="text-[#0D5C46]">Converting...</span>
+                  </>
+                ) : (
+                  <>
+                    <span className="font-semibold text-[#141311]">
+                      {targetCurrency}
+                    </span>
+                    <span className="text-[#A8A298]">·</span>
+                    <span>
+                      {customRateCount > 0
+                        ? `${customRateCount} agreed`
+                        : "ECB daily"}
+                    </span>
+                  </>
+                )}
+              </button>
+            </div>
+
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              onClick={() => setQaOpen((v) => !v)}
+              className="h-8 border-[#0D5C46]/25 text-[#0D5C46] hover:border-[#0D5C46]/45 hover:bg-[#EBF6F2]/60"
+            >
+              <MessageSquareText className="h-3.5 w-3.5" strokeWidth={1.7} />
+              Ask Tally AI
+            </Button>
           </div>
         </div>
 
-        <main className="mx-auto w-full max-w-[1260px] flex-1 space-y-5 px-4 pt-4 pb-24 sm:px-6 sm:pt-5">
+        <main className="mx-auto w-full max-w-[1260px] flex-1 space-y-5 px-4 pt-4 pb-28 sm:px-6 sm:pt-5 lg:pb-14">
           {banner && (
             <div className="flex items-center justify-between gap-3 rounded-xl border border-[#0D5C46]/25 bg-[#EBF6F2] px-4 py-3 text-[13px] text-[#141311]">
               <span>{banner}</span>
@@ -1967,12 +2152,12 @@ export function TallybookApp() {
                     >
                       {summary.policyViolationCount}
                     </div>
-                    <div className="text-[11px] leading-4 text-[#0D5C46]">
+                    <div className="truncate text-[11px] leading-4 font-medium text-[#0D5C46]">
                       {!policy.enabled
-                        ? "Rules paused · Edit"
+                        ? "Paused · Edit"
                         : summary.policyViolationCount === 0
-                          ? "All compliant · Edit"
-                          : "Needs review · Edit"}
+                          ? "Compliant · Edit"
+                          : "Review · Edit"}
                     </div>
                   </TallyCard>
                 </div>

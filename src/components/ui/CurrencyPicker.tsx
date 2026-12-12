@@ -12,6 +12,7 @@ interface CurrencyPickerProps {
   excludeCodes?: string[];
   loading?: boolean;
   compact?: boolean;
+  surface?: "light" | "dark";
   align?: "left" | "right";
   direction?: "up" | "down";
   placeholder?: string;
@@ -29,6 +30,7 @@ export function CurrencyPicker({
   excludeCodes = EMPTY_CODES,
   loading = false,
   compact = false,
+  surface = "light",
   align = "left",
   direction = "down",
   placeholder = "Select currency",
@@ -352,19 +354,26 @@ export function CurrencyPicker({
         aria-haspopup="listbox"
         onClick={() => setOpen((v) => !v)}
         className={cn(
-          "flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg border bg-white text-left shadow-[0_1px_2px_rgba(20,19,17,0.03)] transition-[border-color,box-shadow,background-color] duration-150 focus-visible:outline-none",
+          "flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg border text-left transition-[border-color,box-shadow,background-color] duration-150 focus-visible:outline-none",
           compact ? "h-9 px-2.5 text-[12px]" : "h-10 px-3 text-[13px] sm:h-9",
-          invalid
-            ? "border-[#C82829]/45 bg-[#FEF2F2]/40 focus-visible:border-[#C82829] focus-visible:ring-[3px] focus-visible:ring-[#C82829]/12"
-            : open
-              ? "border-[#0D5C46] ring-[3px] ring-[#0D5C46]/12"
-              : "border-[rgba(20,19,17,0.14)] hover:border-[rgba(20,19,17,0.24)] hover:bg-[#FAF8F4]"
+          surface === "dark"
+            ? open
+              ? "border-[#E9C77B]/60 bg-white/[0.12] text-[#F7F5EF] ring-[3px] ring-[#E9C77B]/15"
+              : "border-white/14 bg-white/[0.07] text-[#F7F5EF] hover:border-white/24 hover:bg-white/[0.11]"
+            : invalid
+              ? "border-[#C82829]/45 bg-[#FEF2F2]/40 shadow-[0_1px_2px_rgba(20,19,17,0.03)] focus-visible:border-[#C82829] focus-visible:ring-[3px] focus-visible:ring-[#C82829]/12"
+              : open
+                ? "border-[#0D5C46] bg-white shadow-[0_1px_2px_rgba(20,19,17,0.03)] ring-[3px] ring-[#0D5C46]/12"
+                : "border-[rgba(20,19,17,0.14)] bg-white shadow-[0_1px_2px_rgba(20,19,17,0.03)] hover:border-[rgba(20,19,17,0.24)] hover:bg-[#FAF8F4]"
         )}
       >
         <span className="flex min-w-0 items-center gap-2">
           {loading ? (
             <Loader2
-              className="h-3.5 w-3.5 shrink-0 animate-spin text-[#0D5C46]"
+              className={cn(
+                "h-3.5 w-3.5 shrink-0 animate-spin",
+                surface === "dark" ? "text-[#E9C77B]" : "text-[#0D5C46]"
+              )}
               strokeWidth={2}
             />
           ) : selected ? (
@@ -374,26 +383,51 @@ export function CurrencyPicker({
           ) : null}
           {selected ? (
             <span className="flex min-w-0 items-baseline gap-1.5">
-              <span className="font-mono font-semibold text-[#141311]">
+              <span
+                className={cn(
+                  "font-mono font-semibold",
+                  surface === "dark" ? "text-[#F7F5EF]" : "text-[#141311]"
+                )}
+              >
                 {selected.code}
               </span>
               {!compact && (
-                <span className="truncate text-[12px] text-[#7C766E]">
+                <span
+                  className={cn(
+                    "truncate text-[12px]",
+                    surface === "dark" ? "text-white/60" : "text-[#7C766E]"
+                  )}
+                >
                   {selected.name}
                 </span>
               )}
             </span>
           ) : value ? (
-            <span className="font-mono font-semibold text-[#141311]">
+            <span
+              className={cn(
+                "font-mono font-semibold",
+                surface === "dark" ? "text-[#F7F5EF]" : "text-[#141311]"
+              )}
+            >
               {value.toUpperCase()}
             </span>
           ) : (
-            <span className="truncate text-[#7C766E]">{placeholder}</span>
+            <span
+              className={cn(
+                "truncate",
+                surface === "dark" ? "text-white/55" : "text-[#7C766E]"
+              )}
+            >
+              {placeholder}
+            </span>
           )}
         </span>
 
         <ChevronsUpDown
-          className="h-3.5 w-3.5 shrink-0 text-[#7C766E]"
+          className={cn(
+            "h-3.5 w-3.5 shrink-0",
+            surface === "dark" ? "text-white/55" : "text-[#7C766E]"
+          )}
           strokeWidth={1.75}
         />
       </button>

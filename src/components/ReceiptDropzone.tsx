@@ -77,7 +77,7 @@ export function ReceiptDropzone({
               : "border-[rgba(20,19,17,0.16)] bg-white/75 backdrop-blur-[1px]"
           }`}
         >
-          <div className="flex min-w-0 items-center gap-3">
+          <div className="flex min-w-0 items-start gap-3 lg:items-center">
             <span
               className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border transition-colors duration-150 ${
                 dragOver || isBusy
@@ -106,8 +106,8 @@ export function ReceiptDropzone({
             </div>
           </div>
 
-          {/* Crisp single-row aligned action bar (never orphans Test duplicate) */}
-          <div className="grid shrink-0 grid-cols-2 gap-2 sm:flex sm:flex-nowrap sm:items-center">
+          {/* Responsive action bar: full-width stacked on mobile (zero overflow), single row on sm+ */}
+          <div className="flex shrink-0 flex-col gap-2 sm:flex-row sm:flex-nowrap sm:items-center">
             <input
               ref={inputRef}
               type="file"
@@ -122,20 +122,20 @@ export function ReceiptDropzone({
               size="sm"
               disabled={isBusy}
               onClick={() => inputRef.current?.click()}
-              className="h-9 px-3.5"
+              className="h-9 w-full px-3.5 sm:w-auto"
             >
               <Upload className="h-3.5 w-3.5" strokeWidth={1.75} />
               Upload files
             </Button>
 
-            <div className="inline-flex">
+            <div className="flex w-full sm:w-auto">
               <Button
                 type="button"
                 variant="secondary"
                 size="sm"
                 disabled={isBusy}
                 onClick={() => onLoadSamples("core")}
-                className="h-9 rounded-r-none border-r-0 px-3"
+                className="h-9 flex-1 rounded-r-none border-r-0 px-3 sm:flex-none"
                 title="Fast demo: loads 6 core receipts (JPY, German PDF EUR, IDR, USD, mismatch/alcohol GBP, unreadable)"
               >
                 <FileStack className="h-3.5 w-3.5 text-[#524E48]" strokeWidth={1.65} />
@@ -147,7 +147,7 @@ export function ReceiptDropzone({
                 size="sm"
                 disabled={isBusy}
                 onClick={() => onLoadSamples("all")}
-                className="h-9 rounded-l-none px-2.5 font-mono text-[11px] text-[#0D5C46]"
+                className="h-9 shrink-0 rounded-l-none px-3 font-mono text-[11px] text-[#0D5C46]"
                 title="Full benchmark pack: loads all 25 multilingual receipts across 12+ currencies"
               >
                 All 25
@@ -161,8 +161,8 @@ export function ReceiptDropzone({
                 size="sm"
                 disabled={isBusy}
                 onClick={onTestDuplicate}
-                className="col-span-2 h-9 border-dashed px-3 text-[#524E48] hover:text-[#141311] sm:col-span-1"
-                title="Re-upload the first receipt to test duplicate detection"
+                className="h-9 w-full border-dashed px-3 text-[#524E48] hover:text-[#141311] sm:w-auto"
+                title="Re-upload an active receipt to test duplicate detection"
               >
                 <Copy className="h-3.5 w-3.5" strokeWidth={1.65} />
                 Test duplicate
