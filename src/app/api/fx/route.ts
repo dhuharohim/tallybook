@@ -13,13 +13,13 @@ const FxBatchSchema = z.object({
     .array(
       z.object({
         id: z.string().max(40),
-        total: z.number().finite().nullable(),
-        tax: z.number().finite().nullable(),
+        total: z.number().finite().min(-1e12).max(1e12).nullable(),
+        tax: z.number().finite().min(-1e12).max(1e12).nullable(),
         from: z.string().regex(ISO_RE).nullable(),
         date: z.string().max(20).nullable(),
       })
     )
-    .max(50),
+    .max(100),
 });
 
 export async function POST(req: NextRequest) {

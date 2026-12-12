@@ -15,7 +15,7 @@ import { cn } from "./primitives";
 interface ExportDropdownProps {
   disabled?: boolean;
   onExportCsv: () => void;
-  onExportPdf: () => Promise<void> | void;
+  onExportPdf: () => Promise<boolean | void> | boolean | void;
   align?: "left" | "right";
   direction?: "up" | "down";
   size?: "sm" | "md";
@@ -46,10 +46,18 @@ export function ExportDropdown({
 
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+  const doneTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     setMounted(true);
+    return () => {
+      if (doneTimerRef.current) clearTimeout(doneTimerRef.current);
+    };
   }, []);
+
+  useEffect(() => {
+    if (disabled && open) setOpen(false);
+  }, [disabled, open]);
 
   const updatePosition = useCallback(() => {
     const btn = triggerRef.current;
@@ -67,10 +75,13 @@ export function ExportDropdown({
 
     let left = align === "right" ? rect.right - MENU_WIDTH : rect.left;
     left = Math.max(8, Math.min(left, vw - MENU_WIDTH - 8));
-    const top =
+    const rawTop =
       placement === "down" ? rect.bottom + 6 : rect.top - MENU_HEIGHT - 6;
+    const top = Math.max(8, Math.min(rawTop, vh - MENU_HEIGHT - 8));
 
-    setCoords({ top, left });
+    setCoords((prev) =>
+      prev && prev.top === top && prev.left === left ? prev : { top, left }
+    );
   }, [align, direction]);
 
   useLayoutEffect(() => {
@@ -88,19 +99,34 @@ export function ExportDropdown({
       setOpen(false);
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        e.stopImmediatePropagation();
+        setOpen(false);
+        triggerRef.current?.focus();
+      }
+    };
+    const onScroll = (e: Event) => {
+      if (menuRef.current?.contains(e.target as Node)) return;
+      updatePosition();
     };
     document.addEventListener("mousedown", onOutside);
-    window.addEventListener("keydown", onKey);
+    window.addEventListener("keydown", onKey, true);
     window.addEventListener("resize", updatePosition);
-    window.addEventListener("scroll", updatePosition, true);
+    window.addEventListener("scroll", onScroll, true);
     return () => {
       document.removeEventListener("mousedown", onOutside);
-      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("keydown", onKey, true);
       window.removeEventListener("resize", updatePosition);
-      window.removeEventListener("scroll", updatePosition, true);
+      window.removeEventListener("scroll", onScroll, true);
     };
   }, [open, updatePosition]);
+
+  const flashDone = (kind: "csv" | "pdf") => {
+    if (doneTimerRef.current) clearTimeout(doneTimerRef.current);
+    setJustDone(kind);
+    doneTimerRef.current = setTimeout(() => setJustDone(null), 1800);
+  };
 
   const runCsv = async () => {
     setOpen(false);
@@ -108,8 +134,7 @@ export function ExportDropdown({
     try {
       await new Promise((r) => setTimeout(r, 220));
       onExportCsv();
-      setJustDone("csv");
-      setTimeout(() => setJustDone(null), 1800);
+      flashDone("csv");
     } finally {
       setExporting(null);
     }
@@ -120,9 +145,10 @@ export function ExportDropdown({
     setExporting("pdf");
     try {
       await new Promise((r) => setTimeout(r, 180));
-      await onExportPdf();
-      setJustDone("pdf");
-      setTimeout(() => setJustDone(null), 1800);
+      const res = await onExportPdf();
+      if (res !== false) {
+        flashDone("pdf");
+      }
     } finally {
       setExporting(null);
     }

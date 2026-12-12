@@ -1,13 +1,13 @@
-import { formatMoney } from "./fx";
+import { formatFxRate, getCurrencyDecimals, getMatchingFx } from "./fx";
 import type { ReceiptRecord, ReportSummary, SplitSummary } from "./types";
 
-const FORMULA_PREFIX_RE = /^[=+\-@\t\r]/;
+const FORMULA_PREFIX_RE = /^[\s\t\r\n]*[=+\-@|]/;
 
 function escapeCsv(value: string | number | null | undefined): string {
   if (value === null || value === undefined) return "";
   let str = String(value);
-  // Neutralize CSV formula injection (CWE-1236) for string cells (preserve negative numeric values)
-  if (typeof value === "string" && FORMULA_PREFIX_RE.test(str)) {
+  // Neutralize CSV formula injection (CWE-1236) including leading whitespace/newlines/pipes
+  if (typeof value === "string" && (FORMULA_PREFIX_RE.test(str) || /^[\t\r]/.test(str))) {
     str = `'${str}`;
   }
   if (/[",\n\r]/.test(str)) {
@@ -41,7 +41,7 @@ export function generateCsvReport(
   ];
 
   const rows = receipts.map((r) => {
-    const validFx = r.fx && r.fx.to.toUpperCase() === target ? r.fx : null;
+    const validFx = getMatchingFx(r, target);
     return [
       r.id,
       r.excluded ? "Excluded" : "Included",
@@ -96,10 +96,16 @@ export function generateCsvReport(
  */
 function pdfSafeText(input: string, fallbackLabel?: string): string {
   const replaced = input
+    .replace(/CN¥/g, "CNY ")
     .replace(/¥/g, "JPY ")
     .replace(/₹/g, "INR ")
     .replace(/₩/g, "KRW ")
     .replace(/₫/g, "VND ")
+    .replace(/฿/g, "THB ")
+    .replace(/₱/g, "PHP ")
+    .replace(/₺/g, "TRY ")
+    .replace(/₪/g, "ILS ")
+    .replace(/₦/g, "NGN ")
     .replace(/€/g, "EUR ")
     .replace(/£/g, "GBP ")
     .replace(/[—–]/g, "-")
@@ -107,13 +113,28 @@ function pdfSafeText(input: string, fallbackLabel?: string): string {
     .replace(/\s+/g, " ")
     .trim();
 
-  if (replaced.length >= 2) return replaced;
-  return fallbackLabel ? `${fallbackLabel} (non-Latin)` : "Non-Latin text";
+  if (replaced.length >= 1) return replaced;
+  if (fallbackLabel) {
+    const cleanFallback = fallbackLabel
+      .replace(/[^\x20-\x7E\xA0-\xFF]/g, "")
+      .replace(/\s+/g, " ")
+      .trim();
+    if (cleanFallback.length >= 1) return `${cleanFallback} (non-Latin)`;
+  }
+  return "Non-Latin text";
 }
 
 function pdfSafeMoney(amount: number | null, currency: string | null): string {
-  if (amount === null) return "Missing";
-  return pdfSafeText(formatMoney(amount, currency));
+  if (amount === null || !Number.isFinite(amount)) return "Missing";
+  const code = (currency || "USD").toUpperCase();
+  const decimals = getCurrencyDecimals(code);
+  const safe = Object.is(amount, -0) ? 0 : amount;
+  const formatted = new Intl.NumberFormat("en-US", {
+    style: "decimal",
+    minimumFractionDigits: decimals,
+    maximumFractionDigits: decimals,
+  }).format(safe);
+  return `${code} ${formatted}`;
 }
 
 export async function downloadPdfReport(
@@ -181,7 +202,7 @@ export async function downloadPdfReport(
   doc.text("Itemized Expense Ledger", 40, afterSummaryY + 24);
 
   const ledgerBody = receipts.map((r) => {
-    const validFx = r.fx && r.fx.to.toUpperCase() === target ? r.fx : null;
+    const validFx = getMatchingFx(r, target);
     const merchantLabel = r.merchant
       ? pdfSafeText(r.merchant, r.fileName.replace(/\.[^.]+$/, ""))
       : "Unreadable";
@@ -193,7 +214,7 @@ export async function downloadPdfReport(
       merchantLabel,
       r.category ?? "Uncategorized",
       pdfSafeMoney(r.total, r.currency),
-      validFx ? `${validFx.rate.toFixed(4)} (${validFx.rateDate})` : "-",
+      validFx ? `${formatFxRate(validFx.rate)} (${validFx.rateDate})` : "-",
       validFx ? pdfSafeMoney(validFx.convertedTotal, target) : "-",
       r.flags.length > 0 ? r.flags.map((f) => f.code).join(", ") : "OK",
     ];
@@ -230,7 +251,7 @@ export async function downloadPdfReport(
     ],
     body: ledgerBody,
     theme: "striped",
-    headStyles: { fillColor: [27, 73, 200], textColor: 255, fontSize: 8.5 },
+    headStyles: { fillColor: [13, 92, 70], textColor: 255, fontSize: 8.5 },
     bodyStyles: { fontSize: 8.5 },
     didParseCell(hookData) {
       if (
@@ -238,7 +259,7 @@ export async function downloadPdfReport(
         hookData.row.index === ledgerBody.length - 1
       ) {
         hookData.cell.styles.fontStyle = "bold";
-        hookData.cell.styles.fillColor = [235, 240, 252];
+        hookData.cell.styles.fillColor = [235, 246, 242];
       }
     },
     margin: { left: 40, right: 40 },
@@ -291,7 +312,7 @@ export async function downloadPdfReport(
         pdfSafeMoney(t.amount, target),
       ]),
       theme: "grid",
-      headStyles: { fillColor: [21, 128, 61], textColor: 255, fontSize: 8.5 },
+      headStyles: { fillColor: [13, 92, 70], textColor: 255, fontSize: 8.5 },
       bodyStyles: { fontSize: 8.5 },
       margin: { left: 40, right: 420 },
     });

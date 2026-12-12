@@ -107,7 +107,8 @@ export async function POST(req: NextRequest) {
   const attemptedModels: string[] = [];
   let extraction = null;
   let modelUsed = "";
-  const deadline = Date.now() + 45_000; // Leave >=15s for historical FX inside 60s budget
+  const requestStart = Date.now();
+  const visionDeadline = requestStart + 38_000; // Strictly leaves >=17s for FX inside 60s maxDuration
 
   const safeFileName = sanitizeFileName(parsedBody.fileName);
   const safeOcrHint = parsedBody.ocrTextHint
@@ -119,7 +120,8 @@ export async function POST(req: NextRequest) {
     : `Extract structured receipt data from this image (file: ${safeFileName}). Return ONLY the JSON object.`;
 
   for (const modelId of models) {
-    const remainingMs = deadline - Date.now();
+    if (req.signal.aborted) break;
+    const remainingMs = visionDeadline - Date.now();
     if (remainingMs < 4000) break;
     attemptedModels.push(modelId);
     try {
@@ -138,7 +140,10 @@ export async function POST(req: NextRequest) {
         temperature: 0,
         maxOutputTokens: 1600,
         maxRetries: 0,
-        abortSignal: AbortSignal.timeout(Math.min(18_000, remainingMs)),
+        abortSignal: AbortSignal.any([
+          req.signal,
+          AbortSignal.timeout(Math.min(18_000, remainingMs)),
+        ]),
       });
 
       const rawJson = extractJsonFromText(result.text);
@@ -147,8 +152,13 @@ export async function POST(req: NextRequest) {
       modelUsed = modelId;
       break;
     } catch {
+      if (req.signal.aborted) break;
       // Fall through to next vision model in chain
     }
+  }
+
+  if (req.signal.aborted) {
+    return new NextResponse(null, { status: 499 });
   }
 
   if (!extraction) {
@@ -161,10 +171,14 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  // Deterministic historical FX conversion in code (never by LLM)
+  // Deterministic historical FX conversion in code (never by LLM), bounded inside 55s total budget
   let fx = null;
   let fxError: string | null = null;
   if (extraction.total !== null && extraction.currency) {
+    const fxBudgetMs = Math.max(
+      2500,
+      Math.floor((requestStart + 55_000 - Date.now()) / 3)
+    );
     try {
       fx = await convertReceiptAmount({
         total: extraction.total,
@@ -172,6 +186,7 @@ export async function POST(req: NextRequest) {
         from: extraction.currency,
         to: parsedBody.targetCurrency,
         date: extraction.date,
+        timeoutMs: fxBudgetMs,
       });
     } catch {
       fxError = `Historical exchange rate unavailable for ${extraction.currency} to ${parsedBody.targetCurrency.toUpperCase()}.`;

@@ -51,6 +51,8 @@ export function sanitizeFileName(raw: string): string {
 export function sanitizeOcrHint(raw: string): string {
   return raw
     .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]+/g, " ")
+    .replace(/<\/?untrusted_pdf_text[^>]*>/gi, " ")
+    .replace(/[<>]/g, "")
     .trim()
     .slice(0, 1500);
 }
@@ -81,10 +83,14 @@ function sanitizeFx(raw: unknown): FxConversion | null {
       ? (f.source as FxConversion["source"])
       : "frankfurter";
 
+  const rateMode: FxConversion["rateMode"] =
+    f.rateMode === "agreed" || f.rateMode === "daily" ? f.rateMode : undefined;
+
   return {
     from,
     to,
     rate: f.rate,
+    ...(rateMode ? { rateMode } : {}),
     rateDate:
       typeof f.rateDate === "string" && isValidIsoDate(f.rateDate)
         ? f.rateDate
@@ -335,6 +341,11 @@ export function sanitizeChatMessages(
     }
     totalChars += part.text.length;
     bounded.unshift(cleaned[i]);
+  }
+
+  // Re-strip any leading assistant message exposed by budget truncation
+  while (bounded.length > 0 && bounded[0].role !== "user") {
+    bounded.shift();
   }
 
   return bounded;

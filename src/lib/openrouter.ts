@@ -44,7 +44,7 @@ export function resolveOpenRouterClient(headerKey?: string | null) {
     (headerKey && headerKey.trim()) || process.env.OPENROUTER_API_KEY?.trim();
   if (!apiKey) {
     throw new Error(
-      "Missing OPENROUTER_API_KEY. Set it in .env.local or provide a temporary key in Policy & Key."
+      "Missing OPENROUTER_API_KEY. Configure it in .env.local or Vercel environment variables."
     );
   }
 
@@ -66,40 +66,54 @@ export function resolveOpenRouterClient(headerKey?: string | null) {
  * - "3,190" -> 3190
  * - "$46.80" -> 46.8
  */
+const THREE_DECIMAL_RE = /\b(BHD|IQD|JOD|KWD|LYD|OMR|TND)\b/i;
+
 export function parseLocaleNumber(raw: string): number | null {
+  const isThreeDecimalCurrency = THREE_DECIMAL_RE.test(raw);
   const stripped = raw.replace(/[^\d.,\-]/g, "").trim();
   if (!stripped || stripped === "-") return null;
 
-  const hasDot = stripped.includes(".");
-  const hasComma = stripped.includes(",");
+  const isNegative = stripped.startsWith("-");
+  const unsigned = isNegative ? stripped.slice(1).replace(/-/g, "") : stripped.replace(/-/g, "");
+  if (!unsigned) return null;
 
-  let normalized = stripped;
+  const hasDot = unsigned.includes(".");
+  const hasComma = unsigned.includes(",");
+
+  let normalized = unsigned;
   if (hasDot && hasComma) {
     // Whichever appears last is the decimal separator
-    if (stripped.lastIndexOf(",") > stripped.lastIndexOf(".")) {
-      normalized = stripped.replace(/\./g, "").replace(",", ".");
+    if (unsigned.lastIndexOf(",") > unsigned.lastIndexOf(".")) {
+      normalized = unsigned.replace(/\./g, "").replace(",", ".");
     } else {
-      normalized = stripped.replace(/,/g, "");
+      normalized = unsigned.replace(/,/g, "");
     }
   } else if (hasComma) {
-    const parts = stripped.split(",");
+    const parts = unsigned.split(",");
     if (parts.length === 2 && parts[1].length <= 2) {
       normalized = `${parts[0]}.${parts[1]}`;
+    } else if (parts.length === 2 && isThreeDecimalCurrency && parts[1].length === 3) {
+      normalized = `${parts[0]}.${parts[1]}`;
     } else {
-      normalized = stripped.replace(/,/g, "");
+      normalized = unsigned.replace(/,/g, "");
     }
   } else if (hasDot) {
-    const parts = stripped.split(".");
+    const parts = unsigned.split(".");
     // Indonesian/German thousands separator like "188.700" or "1.250.000"
+    // Never strip decimal from "0.500" or 3-decimal currencies (KWD, BHD, etc.)
     if (
       parts.length > 2 ||
-      (parts.length === 2 && parts[1].length === 3 && parts[0].length <= 3)
+      (!isThreeDecimalCurrency &&
+        parts.length === 2 &&
+        parts[1].length === 3 &&
+        parts[0].length <= 3 &&
+        parts[0] !== "0")
     ) {
-      normalized = stripped.replace(/\./g, "");
+      normalized = unsigned.replace(/\./g, "");
     }
   }
 
-  const parsed = Number(normalized);
+  const parsed = Number(isNegative ? `-${normalized}` : normalized);
   return Number.isFinite(parsed) ? parsed : null;
 }
 

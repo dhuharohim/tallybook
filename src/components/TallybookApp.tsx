@@ -24,6 +24,7 @@ import {
   Badge,
   Button,
   ConfirmModal,
+  hasActiveOverlay,
   SlidingTabs,
   TallyCard,
   TallyMark,
@@ -36,7 +37,7 @@ import {
   runTesseractFallback,
 } from "@/lib/client-files";
 import { downloadPdfReport, generateCsvReport } from "@/lib/export";
-import { formatMoney, roundCurrency } from "@/lib/fx";
+import { formatMoney, getMatchingFx, roundCurrency } from "@/lib/fx";
 import {
   clearPendingJobs,
   loadPendingJobs,
@@ -79,6 +80,21 @@ interface ConfirmDialogState {
 
 const STORAGE_KEY = "tallybook_state_v1";
 const MAX_BATCH_FILES = 30;
+const FX_CHUNK_SIZE = 40;
+
+function isValidHydratedReceipt(raw: unknown): raw is ReceiptRecord {
+  if (!raw || typeof raw !== "object") return false;
+  const r = raw as Partial<ReceiptRecord>;
+  return (
+    typeof r.id === "string" &&
+    typeof r.fileName === "string" &&
+    Array.isArray(r.lineItems) &&
+    Array.isArray(r.flags) &&
+    Array.isArray(r.userEditedFields) &&
+    Array.isArray(r.splitAmong) &&
+    Boolean(r.confidence && typeof r.confidence === "object")
+  );
+}
 
 const CATEGORY_SWATCHES = [
   "#F4D799",
@@ -130,11 +146,13 @@ export function TallybookApp() {
   const policyRef = useRef<SpendingPolicy>(DEFAULT_POLICY);
   const policyCustomizedRef = useRef(false);
   const membersRef = useRef<string[]>(["Alex", "Sam", "Jordan"]);
-  const fxTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(
-    new Map()
-  );
-  const fxSeqRef = useRef(0);
-  const fxAbortRef = useRef<AbortController | null>(null);
+  const fullFxSeqRef = useRef(0);
+  const receiptFxSeqRef = useRef<Map<string, number>>(new Map());
+  const activeFxCountRef = useRef(0);
+  const fxControllersRef = useRef<Set<AbortController>>(new Set());
+  const workspaceEpochRef = useRef(0);
+  const extractAbortRef = useRef<AbortController | null>(null);
+  const isLoadingSamplesRef = useRef(false);
   const thumbnailsRef = useRef<Map<string, string>>(new Map());
   const isResumingRef = useRef(false);
 
@@ -176,45 +194,50 @@ export function TallybookApp() {
   }, []);
 
   useEffect(() => {
-    const timers = fxTimersRef.current;
+    const controllers = fxControllersRef.current;
     return () => {
-      for (const t of timers.values()) clearTimeout(t);
-      timers.clear();
-      fxAbortRef.current?.abort();
+      for (const c of controllers) c.abort();
+      controllers.clear();
+      extractAbortRef.current?.abort();
     };
   }, []);
 
-  const flushWorkspaceSync = useCallback((nextReceipts: ReceiptRecord[]) => {
-    const leanReceipts = nextReceipts.map((r) => ({
-      ...r,
-      previewDataUrl:
-        thumbnailsRef.current.get(r.fileHash) ??
-        (r.previewDataUrl.length <= 45_000 ? r.previewDataUrl : ""),
-    }));
-    const payload = {
-      receipts: leanReceipts,
-      targetCurrency: targetCurrencyRef.current,
-      agreedRates: agreedRatesRef.current,
-      policy: policyRef.current,
-      policyCustomized: policyCustomizedRef.current,
-      members: membersRef.current,
-    };
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
-    } catch {
+  const flushWorkspaceSync = useCallback(
+    (nextReceipts: ReceiptRecord[]): boolean => {
+      const leanReceipts = nextReceipts.map((r) => ({
+        ...r,
+        previewDataUrl:
+          thumbnailsRef.current.get(r.fileHash) ??
+          (r.previewDataUrl.length <= 45_000 ? r.previewDataUrl : ""),
+      }));
+      const payload = {
+        receipts: leanReceipts,
+        targetCurrency: targetCurrencyRef.current,
+        agreedRates: agreedRatesRef.current,
+        policy: policyRef.current,
+        policyCustomized: policyCustomizedRef.current,
+        members: membersRef.current,
+      };
       try {
-        localStorage.setItem(
-          STORAGE_KEY,
-          JSON.stringify({
-            ...payload,
-            receipts: leanReceipts.map((r) => ({ ...r, previewDataUrl: "" })),
-          })
-        );
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
+        return true;
       } catch {
-        // Ignore quota errors
+        try {
+          localStorage.setItem(
+            STORAGE_KEY,
+            JSON.stringify({
+              ...payload,
+              receipts: leanReceipts.map((r) => ({ ...r, previewDataUrl: "" })),
+            })
+          );
+          return true;
+        } catch {
+          return false;
+        }
       }
-    }
-  }, []);
+    },
+    []
+  );
 
   const refreshFxForItems = useCallback(
     async (
@@ -224,16 +247,27 @@ export function TallybookApp() {
     ) => {
       if (items.length === 0) return;
 
-      const reqId = ++fxSeqRef.current;
+      const epoch = workspaceEpochRef.current;
+      const targetUpper = nextCurrency.toUpperCase();
+      let fullSeq = fullFxSeqRef.current;
       if (isFullCurrencySwitch) {
-        fxAbortRef.current?.abort();
-      }
-      const controller = new AbortController();
-      if (isFullCurrencySwitch) {
-        fxAbortRef.current = controller;
+        fullSeq = ++fullFxSeqRef.current;
+        for (const c of fxControllersRef.current) c.abort();
+        fxControllersRef.current.clear();
       }
 
+      const itemSeqs = new Map<string, number>();
+      for (const item of items) {
+        const nextSeq = (receiptFxSeqRef.current.get(item.id) ?? 0) + 1;
+        receiptFxSeqRef.current.set(item.id, nextSeq);
+        itemSeqs.set(item.id, nextSeq);
+      }
+
+      const controller = new AbortController();
+      fxControllersRef.current.add(controller);
+      activeFxCountRef.current += 1;
       setIsRefreshingFx(true);
+
       try {
         const validItems = items.map((r) => ({
           id: r.id,
@@ -244,62 +278,104 @@ export function TallybookApp() {
           date: r.date,
         }));
 
-        const res = await fetch("/api/fx", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          signal: controller.signal,
-          body: JSON.stringify({
-            targetCurrency: nextCurrency,
-            items: validItems,
-          }),
-        });
+        const mergedResults: Record<
+          string,
+          { fx: ReceiptRecord["fx"]; fxError: string | null }
+        > = {};
 
-        if (isFullCurrencySwitch && reqId !== fxSeqRef.current) return;
+        // Chunk into <=40-item batches so ledgers with 50+ receipts never exceed /api/fx limits
+        for (let i = 0; i < validItems.length; i += FX_CHUNK_SIZE) {
+          const chunk = validItems.slice(i, i + FX_CHUNK_SIZE);
+          const res = await fetch("/api/fx", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            signal: controller.signal,
+            body: JSON.stringify({
+              targetCurrency: targetUpper,
+              items: chunk,
+            }),
+          });
 
-        if (!res.ok) {
-          const itemIds = new Set(items.map((r) => r.id));
-          setReceipts((prev) =>
-            prev.map((r) =>
-              itemIds.has(r.id)
-                ? {
-                    ...r,
-                    fx: null,
-                    fxError: `Could not refresh ${nextCurrency} exchange rate`,
-                  }
-                : r
-            )
-          );
-          setBanner(
-            `Exchange rate service returned HTTP ${res.status}. Stale conversions were cleared.`
-          );
+          if (
+            epoch !== workspaceEpochRef.current ||
+            targetCurrencyRef.current.toUpperCase() !== targetUpper ||
+            (isFullCurrencySwitch && fullSeq !== fullFxSeqRef.current)
+          ) {
+            return;
+          }
+
+          if (!res.ok) {
+            const chunkIds = new Set(chunk.map((c) => c.id));
+            setReceipts((prev) =>
+              prev.map((r) => {
+                if (!chunkIds.has(r.id)) return r;
+                if (receiptFxSeqRef.current.get(r.id) !== itemSeqs.get(r.id)) {
+                  return r;
+                }
+                return {
+                  ...r,
+                  fx: null,
+                  fxError: `Could not refresh ${targetUpper} exchange rate`,
+                };
+              })
+            );
+            setBanner(
+              `Exchange rate service returned HTTP ${res.status}. Stale conversions were cleared.`
+            );
+            continue;
+          }
+
+          const data = (await res.json()) as {
+            results: Record<
+              string,
+              { fx: ReceiptRecord["fx"]; fxError: string | null }
+            >;
+          };
+          Object.assign(mergedResults, data.results);
+        }
+
+        if (
+          epoch !== workspaceEpochRef.current ||
+          targetCurrencyRef.current.toUpperCase() !== targetUpper ||
+          (isFullCurrencySwitch && fullSeq !== fullFxSeqRef.current)
+        ) {
           return;
         }
 
-        const data = (await res.json()) as {
-          results: Record<
-            string,
-            { fx: ReceiptRecord["fx"]; fxError: string | null }
-          >;
-        };
-        setReceipts((prev) =>
-          prev.map((r) => {
-            const updated = data.results[r.id];
-            if (!updated) return r;
-            return { ...r, fx: updated.fx, fxError: updated.fxError };
-          })
-        );
+        if (Object.keys(mergedResults).length > 0) {
+          setReceipts((prev) =>
+            prev.map((r) => {
+              const updated = mergedResults[r.id];
+              if (!updated) return r;
+              if (receiptFxSeqRef.current.get(r.id) !== itemSeqs.get(r.id)) {
+                return r;
+              }
+              return { ...r, fx: updated.fx, fxError: updated.fxError };
+            })
+          );
+        }
       } catch (err) {
         if ((err as Error)?.name === "AbortError") return;
+        if (
+          epoch !== workspaceEpochRef.current ||
+          targetCurrencyRef.current.toUpperCase() !== targetUpper
+        ) {
+          return;
+        }
         const itemIds = new Set(items.map((r) => r.id));
         setReceipts((prev) =>
-          prev.map((r) =>
-            itemIds.has(r.id)
-              ? { ...r, fx: null, fxError: "Network error fetching FX rate" }
-              : r
-          )
+          prev.map((r) => {
+            if (!itemIds.has(r.id)) return r;
+            if (receiptFxSeqRef.current.get(r.id) !== itemSeqs.get(r.id)) {
+              return r;
+            }
+            return { ...r, fx: null, fxError: "Network error fetching FX rate" };
+          })
         );
       } finally {
-        if (!isFullCurrencySwitch || reqId === fxSeqRef.current) {
+        fxControllersRef.current.delete(controller);
+        activeFxCountRef.current = Math.max(0, activeFxCountRef.current - 1);
+        if (activeFxCountRef.current === 0) {
           setIsRefreshingFx(false);
         }
       }
@@ -310,6 +386,14 @@ export function TallybookApp() {
   const runPersistedJobs = useCallback(
     async (pendingJobs: PersistedPendingJob[]) => {
       if (pendingJobs.length === 0) return;
+
+      const batchEpoch = workspaceEpochRef.current;
+      const batchAbort = new AbortController();
+      extractAbortRef.current = batchAbort;
+      const isCancelled = () =>
+        isUnloadingRef.current ||
+        batchEpoch !== workspaceEpochRef.current ||
+        batchAbort.signal.aborted;
 
       const uiJobs: ProcessingJob[] = pendingJobs.map((j) => ({
         id: j.id,
@@ -322,14 +406,14 @@ export function TallybookApp() {
       });
 
       const updateJob = (jobId: string, patch: Partial<ProcessingJob>) => {
-        if (isUnloadingRef.current) return;
+        if (isCancelled()) return;
         setJobs((prev) =>
           prev.map((j) => (j.id === jobId ? { ...j, ...patch } : j))
         );
       };
 
       const processOne = async (job: PersistedPendingJob) => {
-        if (isUnloadingRef.current) return;
+        if (isCancelled()) return;
         try {
           let imageDataUrl = job.imageDataUrl;
           let thumbnailDataUrl = job.thumbnailDataUrl;
@@ -340,8 +424,10 @@ export function TallybookApp() {
 
           if (!imageDataUrl && job.sampleUrl) {
             updateJob(job.id, { stage: "preparing" });
-            const fileRes = await fetch(job.sampleUrl);
-            if (isUnloadingRef.current) return;
+            const fileRes = await fetch(job.sampleUrl, {
+              signal: batchAbort.signal,
+            });
+            if (isCancelled()) return;
             if (!fileRes.ok) {
               throw new Error(`Failed to fetch sample ${job.fileName}`);
             }
@@ -350,7 +436,7 @@ export function TallybookApp() {
               type: job.fileType || blob.type || "image/png",
             });
             const prepared = await prepareReceiptFile(file);
-            if (isUnloadingRef.current) return;
+            if (isCancelled()) return;
 
             imageDataUrl = prepared.imageDataUrl;
             thumbnailDataUrl = prepared.thumbnailDataUrl;
@@ -370,7 +456,7 @@ export function TallybookApp() {
             ]);
           }
 
-          if (isUnloadingRef.current) return;
+          if (isCancelled()) return;
           if (!imageDataUrl || !fileHash) {
             throw new Error("Missing prepared receipt image");
           }
@@ -390,6 +476,7 @@ export function TallybookApp() {
           const res = await fetch("/api/extract", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
+            signal: batchAbort.signal,
             body: JSON.stringify({
               imageDataUrl,
               fileName,
@@ -398,11 +485,11 @@ export function TallybookApp() {
             }),
           });
 
-          if (isUnloadingRef.current) return;
+          if (isCancelled()) return;
 
           if (res.ok) {
             const data = await res.json();
-            if (isUnloadingRef.current) return;
+            if (isCancelled()) return;
             extraction = data.extraction;
             fx = data.fx;
             fxError = data.fxError;
@@ -413,7 +500,7 @@ export function TallybookApp() {
               detail: "OCR fallback",
             });
             extraction = await runTesseractFallback(imageDataUrl, textHint);
-            if (isUnloadingRef.current) return;
+            if (isCancelled()) return;
             modelUsed = textHint
               ? "pdf-text (local fallback)"
               : "tesseract.js (browser fallback)";
@@ -423,6 +510,7 @@ export function TallybookApp() {
               const fxRes = await fetch("/api/fx", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
+                signal: batchAbort.signal,
                 body: JSON.stringify({
                   targetCurrency: targetCurrencyRef.current,
                   items: [
@@ -436,16 +524,18 @@ export function TallybookApp() {
                   ],
                 }),
               });
-              if (isUnloadingRef.current) return;
+              if (isCancelled()) return;
               if (fxRes.ok) {
                 const fxData = await fxRes.json();
                 fx = fxData.results?.single?.fx ?? null;
                 fxError = fxData.results?.single?.fxError ?? null;
+              } else {
+                fxError = `Exchange rate unavailable for ${extraction.currency} to ${targetCurrencyRef.current}.`;
               }
             }
           }
 
-          if (isUnloadingRef.current) return;
+          if (isCancelled()) return;
 
           const receiptId = `R-${String(counterRef.current++).padStart(2, "0")}`;
           const activeMembers = membersRef.current;
@@ -484,22 +574,29 @@ export function TallybookApp() {
             createdAt: new Date().toISOString(),
           };
 
-          const nextList = [...receiptsRef.current, record];
-          receiptsRef.current = nextList;
-          flushWorkspaceSync(nextList);
-          setReceipts(nextList);
+          // Flush synchronously BEFORE removing the pending IDB job so reload never drops a receipt,
+          // while keeping the React state updater 100% pure (zero side-effects inside setReceipts)
+          const syncedList = [...receiptsRef.current, record];
+          receiptsRef.current = syncedList;
+          const persistedOk = flushWorkspaceSync(syncedList);
+          setReceipts((prev) => [...prev, record]);
           setSelectedId((prev) => prev ?? receiptId);
+          if (!persistedOk) {
+            setBanner(
+              "Browser storage is full. Export CSV/PDF to avoid losing workspace changes on reload."
+            );
+          }
 
           await removePendingJob(job.id);
 
+          const latestTarget = targetCurrencyRef.current.toUpperCase();
           if (
             record.total !== null &&
             record.currency &&
-            record.fx &&
-            record.fx.to.toUpperCase() !==
-              targetCurrencyRef.current.toUpperCase()
+            (activeCurrency.toUpperCase() !== latestTarget ||
+              (record.fx && record.fx.to.toUpperCase() !== latestTarget))
           ) {
-            refreshFxForItems([record], targetCurrencyRef.current, false);
+            refreshFxForItems([record], latestTarget, false);
           }
 
           updateJob(job.id, {
@@ -509,7 +606,12 @@ export function TallybookApp() {
               : "Flagged unreadable",
           });
         } catch (err) {
-          if (isUnloadingRef.current) return;
+          if (isUnloadingRef.current || batchEpoch !== workspaceEpochRef.current) {
+            return;
+          }
+          // Remove permanently failed jobs from IDB so they don't loop on every reload
+          await removePendingJob(job.id);
+          if ((err as Error)?.name === "AbortError") return;
           updateJob(job.id, {
             stage: "error",
             detail: err instanceof Error ? err.message.slice(0, 42) : "Error",
@@ -522,7 +624,7 @@ export function TallybookApp() {
       const workers = Array.from(
         { length: Math.min(concurrency, pendingJobs.length) },
         async () => {
-          while (cursor < pendingJobs.length && !isUnloadingRef.current) {
+          while (cursor < pendingJobs.length && !isCancelled()) {
             const i = cursor++;
             await processOne(pendingJobs[i]);
           }
@@ -530,8 +632,9 @@ export function TallybookApp() {
       );
       await Promise.all(workers);
 
-      if (!isUnloadingRef.current) {
+      if (!isCancelled()) {
         setTimeout(() => {
+          if (batchEpoch !== workspaceEpochRef.current) return;
           setJobs((prev) => prev.filter((j) => j.stage !== "done"));
         }, 4500);
       }
@@ -590,12 +693,15 @@ export function TallybookApp() {
           setMembers(saved.members);
           membersRef.current = saved.members;
         }
-        if (saved.receipts && saved.receipts.length > 0) {
-          restoredReceipts = saved.receipts;
-          setReceipts(saved.receipts);
-          receiptsRef.current = saved.receipts;
-          setSelectedId(saved.receipts[0].id);
-          counterRef.current = computeNextReceiptNumber(saved.receipts);
+        if (Array.isArray(saved.receipts) && saved.receipts.length > 0) {
+          const validRestored = saved.receipts.filter(isValidHydratedReceipt);
+          if (validRestored.length > 0) {
+            restoredReceipts = validRestored;
+            setReceipts(validRestored);
+            receiptsRef.current = validRestored;
+            setSelectedId(validRestored[0].id);
+            counterRef.current = computeNextReceiptNumber(validRestored);
+          }
         }
       }
     } catch {
@@ -615,7 +721,8 @@ export function TallybookApp() {
         );
         const toResume: PersistedPendingJob[] = [];
         for (const job of pending) {
-          if (job.fileHash && existingHashes.has(job.fileHash)) {
+          // Only skip sample jobs already hydrated; user re-uploads may be intentional duplicates
+          if (job.sampleUrl && job.fileHash && existingHashes.has(job.fileHash)) {
             await removePendingJob(job.id);
           } else {
             toResume.push(job);
@@ -669,7 +776,9 @@ export function TallybookApp() {
             })
           );
         } catch {
-          // Ignore quota errors
+          setBanner(
+            "Browser storage is full. Export CSV/PDF to avoid losing workspace changes on reload."
+          );
         }
       }
     };
@@ -682,22 +791,30 @@ export function TallybookApp() {
   }, [receipts, targetCurrency, agreedRates, policy, policyCustomized, members]);
 
   useEffect(() => {
-    const lockScroll =
-      inspectorOpen ||
-      Boolean(confirmDialog) ||
-      (qaOpen && typeof window !== "undefined" && window.innerWidth < 768);
-    if (!lockScroll) return;
-    const prev = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
+    if (typeof window === "undefined") return;
+    const mq = window.matchMedia("(max-width: 767px)");
+    const syncLock = () => {
+      const shouldLock =
+        inspectorOpen || Boolean(confirmDialog) || (qaOpen && mq.matches);
+      document.body.style.overflow = shouldLock ? "hidden" : "";
+    };
+    syncLock();
+    mq.addEventListener("change", syncLock);
     return () => {
-      document.body.style.overflow = prev;
+      mq.removeEventListener("change", syncLock);
+      document.body.style.overflow = "";
     };
   }, [inspectorOpen, confirmDialog, qaOpen]);
 
   useEffect(() => {
     if (!qaOpen) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !inspectorOpen && !confirmDialog) {
+      if (
+        e.key === "Escape" &&
+        !inspectorOpen &&
+        !confirmDialog &&
+        !hasActiveOverlay()
+      ) {
         setQaOpen(false);
       }
     };
@@ -706,16 +823,74 @@ export function TallybookApp() {
   }, [qaOpen, inspectorOpen, confirmDialog]);
 
   const effectiveReceipts = useMemo(() => {
+    const targetUpper = targetCurrency.toUpperCase();
     return receipts.map((r) => {
-      if (!r.fx) return r;
-      const from = r.fx.from.toUpperCase();
-      const to = r.fx.to.toUpperCase();
-      const dailyRate = r.fx.dailyRate ?? r.fx.rate;
+      const matchingFx = getMatchingFx(r, targetUpper);
+
+      // Even if daily FX API failed (matchingFx === null), honor explicit corporate agreed rate!
+      if (!matchingFx) {
+        const fromCode = r.currency?.trim().toUpperCase() || "";
+        if (fromCode && r.total !== null) {
+          if (fromCode === targetUpper) {
+            return {
+              ...r,
+              fxError: null,
+              fx: {
+                from: fromCode,
+                to: targetUpper,
+                rate: 1,
+                dailyRate: 1,
+                agreedRate: null,
+                rateMode: "daily" as const,
+                rateDate: r.date || new Date().toISOString().slice(0, 10),
+                requestedDate: r.date || new Date().toISOString().slice(0, 10),
+                convertedTotal: roundCurrency(r.total, targetUpper),
+                convertedTax:
+                  r.tax !== null ? roundCurrency(r.tax, targetUpper) : null,
+                source: "same-currency" as const,
+              },
+            };
+          }
+          const agreed = agreedRates[`${fromCode}->${targetUpper}`];
+          if (
+            typeof agreed === "number" &&
+            Number.isFinite(agreed) &&
+            agreed > 0
+          ) {
+            return {
+              ...r,
+              fxError: null,
+              fx: {
+                from: fromCode,
+                to: targetUpper,
+                rate: agreed,
+                dailyRate: 0,
+                agreedRate: agreed,
+                rateMode: "agreed" as const,
+                rateDate: "Agreed",
+                requestedDate: r.date || new Date().toISOString().slice(0, 10),
+                convertedTotal: roundCurrency(r.total * agreed, targetUpper),
+                convertedTax:
+                  r.tax !== null
+                    ? roundCurrency(r.tax * agreed, targetUpper)
+                    : null,
+                source: "agreed-rate" as const,
+                isLatestFallback: false,
+              },
+            };
+          }
+        }
+        return r;
+      }
+
+      const from = matchingFx.from.toUpperCase();
+      const to = matchingFx.to.toUpperCase();
+      const dailyRate = matchingFx.dailyRate ?? matchingFx.rate;
       if (from === to) {
         return {
           ...r,
           fx: {
-            ...r.fx,
+            ...matchingFx,
             dailyRate: 1,
             agreedRate: null,
             rateMode: "daily" as const,
@@ -728,13 +903,14 @@ export function TallybookApp() {
         const convertedTotal =
           r.total !== null
             ? roundCurrency(r.total * agreed, to)
-            : r.fx.convertedTotal;
+            : matchingFx.convertedTotal;
         const convertedTax =
           r.tax !== null ? roundCurrency(r.tax * agreed, to) : null;
         return {
           ...r,
+          fxError: null,
           fx: {
-            ...r.fx,
+            ...matchingFx,
             rate: agreed,
             dailyRate,
             agreedRate: agreed,
@@ -742,13 +918,14 @@ export function TallybookApp() {
             convertedTotal,
             convertedTax,
             source: "agreed-rate" as const,
+            isLatestFallback: false,
           },
         };
       }
       return {
         ...r,
         fx: {
-          ...r.fx,
+          ...matchingFx,
           rate: dailyRate,
           dailyRate,
           agreedRate: null,
@@ -756,13 +933,13 @@ export function TallybookApp() {
           convertedTotal:
             r.total !== null
               ? roundCurrency(r.total * dailyRate, to)
-              : r.fx.convertedTotal,
+              : matchingFx.convertedTotal,
           convertedTax:
             r.tax !== null ? roundCurrency(r.tax * dailyRate, to) : null,
         },
       };
     });
-  }, [receipts, agreedRates]);
+  }, [receipts, agreedRates, targetCurrency]);
 
   const auditedReceipts = useMemo(
     () => auditAllReceipts(effectiveReceipts, policy, targetCurrency),
@@ -780,30 +957,39 @@ export function TallybookApp() {
   );
 
   const fxPairs = useMemo<ActiveFxPair[]>(() => {
-    const map = new Map<string, ActiveFxPair>();
+    const map = new Map<string, ActiveFxPair & { dates: Set<string> }>();
     for (const r of auditedReceipts) {
-      if (!r.fx) continue;
-      const from = r.fx.from.toUpperCase();
-      const to = r.fx.to.toUpperCase();
-      if (from === to || to !== targetCurrency.toUpperCase()) continue;
+      const fx = getMatchingFx(r, targetCurrency);
+      if (!fx) continue;
+      const from = fx.from.toUpperCase();
+      const to = fx.to.toUpperCase();
+      if (from === to) continue;
       const pairKey = `${from}->${to}`;
       const existing = map.get(pairKey);
       if (existing) {
         existing.count += 1;
+        existing.dates.add(fx.rateDate);
+        if (fx.rateDate > existing.rateDate && (fx.dailyRate ?? fx.rate) > 0) {
+          existing.rateDate = fx.rateDate;
+          existing.dailyRate = fx.dailyRate ?? fx.rate;
+        }
+        existing.hasMultipleDates = existing.dates.size > 1;
       } else {
         map.set(pairKey, {
           pairKey,
           from,
           to,
-          dailyRate: r.fx.dailyRate ?? r.fx.rate,
+          dailyRate: fx.dailyRate ?? fx.rate,
           agreedRate: agreedRates[pairKey] ?? null,
-          rateDate: r.fx.rateDate,
-          source: r.fx.source,
+          rateDate: fx.rateDate,
+          hasMultipleDates: false,
+          source: fx.source,
           count: 1,
+          dates: new Set([fx.rateDate]),
         });
       }
     }
-    return Array.from(map.values());
+    return Array.from(map.values()).map(({ dates: _dates, ...pair }) => pair);
   }, [auditedReceipts, targetCurrency, agreedRates]);
 
   const selectedReceipt = useMemo(
@@ -852,6 +1038,7 @@ export function TallybookApp() {
   const handleFilesSelected = useCallback(
     async (files: File[]) => {
       if (files.length === 0) return;
+      const batchEpoch = workspaceEpochRef.current;
       if (files.length > MAX_BATCH_FILES) {
         setBanner(
           `Batch limited to ${MAX_BATCH_FILES} files at a time (${files.length} selected). Upload the remaining files in another batch.`
@@ -871,10 +1058,12 @@ export function TallybookApp() {
 
       const persisted: PersistedPendingJob[] = [];
       for (let i = 0; i < batch.length; i++) {
+        if (batchEpoch !== workspaceEpochRef.current) return;
         const jobId = prepJobs[i].id;
         try {
           const prepared = await prepareReceiptFile(batch[i]);
-          persisted.push({
+          if (batchEpoch !== workspaceEpochRef.current) return;
+          const jobEntry: PersistedPendingJob = {
             id: jobId,
             fileName: prepared.fileName,
             fileType: prepared.fileType,
@@ -883,8 +1072,12 @@ export function TallybookApp() {
             thumbnailDataUrl: prepared.thumbnailDataUrl,
             textHint: prepared.textHint,
             createdAt: baseTs + i,
-          });
+          };
+          persisted.push(jobEntry);
+          // Persist incrementally so refreshing mid-prep never loses already-prepared files
+          await savePendingJobs([jobEntry]);
         } catch (err) {
+          if (batchEpoch !== workspaceEpochRef.current) return;
           setJobs((prev) =>
             prev.map((j) =>
               j.id === jobId
@@ -902,20 +1095,24 @@ export function TallybookApp() {
         }
       }
 
-      if (persisted.length > 0) {
-        await savePendingJobs(persisted);
+      if (persisted.length > 0 && batchEpoch === workspaceEpochRef.current) {
         await runPersistedJobs(persisted);
       }
     },
     [runPersistedJobs]
   );
 
-  const handleLoadSamples = async () => {
+  const handleLoadSamples = async (mode: "core" | "all" = "core") => {
+    if (isLoadingSamplesRef.current) return;
+    isLoadingSamplesRef.current = true;
+    const batchEpoch = workspaceEpochRef.current;
     try {
       setBanner(null);
       const res = await fetch("/samples/manifest.json");
       if (!res.ok) throw new Error("Could not load sample manifest");
-      const manifest = (await res.json()) as SampleManifestEntry[];
+      const fullManifest = (await res.json()) as SampleManifestEntry[];
+      if (batchEpoch !== workspaceEpochRef.current) return;
+      const manifest = mode === "core" ? fullManifest.slice(0, 6) : fullManifest;
       const baseTs = Date.now();
       const persistedSamples: PersistedPendingJob[] = manifest.map(
         (entry, idx) => ({
@@ -928,11 +1125,15 @@ export function TallybookApp() {
         })
       );
       await savePendingJobs(persistedSamples);
+      if (batchEpoch !== workspaceEpochRef.current) return;
       await runPersistedJobs(persistedSamples);
     } catch (err) {
+      if (batchEpoch !== workspaceEpochRef.current) return;
       setBanner(
         err instanceof Error ? err.message : "Failed to load sample receipts"
       );
+    } finally {
+      isLoadingSamplesRef.current = false;
     }
   };
 
@@ -943,10 +1144,10 @@ export function TallybookApp() {
 
   const handleTestDuplicate = () => {
     if (receipts.length === 0) return;
-    const first = receipts[0];
+    const source = receipts.find((r) => !r.excluded) ?? receipts[0];
     const dupId = `R-${String(counterRef.current++).padStart(2, "0")}`;
     const dupRecord: ReceiptRecord = {
-      ...first,
+      ...source,
       id: dupId,
       excluded: false,
       userEditedFields: [],
@@ -957,7 +1158,9 @@ export function TallybookApp() {
     setActiveTab("ledger");
     openReceipt(dupId);
     setBanner(
-      `Re-uploaded ${first.fileName} as ${dupId}. Duplicate warning triggered`
+      source.excluded
+        ? `Re-uploaded ${source.fileName} as ${dupId} (note: original ${source.id} is excluded, so include ${source.id} to trigger duplicate flag).`
+        : `Re-uploaded ${source.fileName} as ${dupId}. Duplicate warning triggered`
     );
   };
 
@@ -967,25 +1170,39 @@ export function TallybookApp() {
     editedFields: string[],
     needsFxRefresh: boolean
   ) => {
-    const nextList = receiptsRef.current.map((r) => {
-      if (r.id !== receiptId) return r;
-      const nextEdited = Array.from(
-        new Set([...r.userEditedFields, ...editedFields])
-      );
-      return {
-        ...r,
-        ...patch,
-        userEditedFields: nextEdited,
-      };
-    });
-    receiptsRef.current = nextList;
-    setReceipts(nextList);
+    const existing = receiptsRef.current.find((r) => r.id === receiptId);
+    const nextTarget: ReceiptRecord | null = existing
+      ? {
+          ...existing,
+          ...patch,
+          userEditedFields: Array.from(
+            new Set([...existing.userEditedFields, ...editedFields])
+          ),
+        }
+      : null;
 
-    if (needsFxRefresh) {
-      const updated = nextList.find((r) => r.id === receiptId);
-      if (updated) {
-        refreshFxForItems([updated], targetCurrencyRef.current, false);
-      }
+    if (nextTarget) {
+      receiptsRef.current = receiptsRef.current.map((r) =>
+        r.id === receiptId ? nextTarget : r
+      );
+    }
+
+    setReceipts((prev) =>
+      prev.map((r) => {
+        if (r.id !== receiptId) return r;
+        const nextEdited = Array.from(
+          new Set([...r.userEditedFields, ...editedFields])
+        );
+        return {
+          ...r,
+          ...patch,
+          userEditedFields: nextEdited,
+        };
+      })
+    );
+
+    if (needsFxRefresh && nextTarget) {
+      refreshFxForItems([nextTarget], targetCurrencyRef.current, false);
     }
   };
 
@@ -1025,6 +1242,14 @@ export function TallybookApp() {
       description: `This permanently removes ${label} from your ledger and recalculates totals, splits, and exports.`,
       confirmLabel: "Delete receipt",
       onConfirm: () => {
+        const remaining = receiptsRef.current.filter((r) => r.id !== id);
+        receiptsRef.current = remaining;
+        if (
+          target?.fileHash &&
+          !remaining.some((r) => r.fileHash === target.fileHash)
+        ) {
+          thumbnailsRef.current.delete(target.fileHash);
+        }
         setReceipts((prev) => prev.filter((r) => r.id !== id));
         if (selectedId === id) {
           setSelectedId(null);
@@ -1058,10 +1283,15 @@ export function TallybookApp() {
   };
 
   const executeClearAll = () => {
-    for (const timer of fxTimersRef.current.values()) clearTimeout(timer);
-    fxTimersRef.current.clear();
-    fxAbortRef.current?.abort();
-    fxSeqRef.current += 1;
+    workspaceEpochRef.current += 1;
+    extractAbortRef.current?.abort();
+    extractAbortRef.current = null;
+    for (const c of fxControllersRef.current) c.abort();
+    fxControllersRef.current.clear();
+    fullFxSeqRef.current += 1;
+    receiptFxSeqRef.current.clear();
+    activeFxCountRef.current = 0;
+    isLoadingSamplesRef.current = false;
     setIsRefreshingFx(false);
     setJobs([]);
     setReceipts([]);
@@ -1094,17 +1324,21 @@ export function TallybookApp() {
     const a = document.createElement("a");
     a.href = url;
     a.download = `tallybook-expense-report-${targetCurrency.toLowerCase()}-${new Date().toISOString().slice(0, 10)}.csv`;
+    document.body.appendChild(a);
     a.click();
-    URL.revokeObjectURL(url);
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
     setMobileMenuOpen(false);
   };
 
-  const handleExportPdf = async () => {
+  const handleExportPdf = async (): Promise<boolean> => {
     try {
       await downloadPdfReport(auditedReceipts, summary, split);
       setMobileMenuOpen(false);
+      return true;
     } catch {
       setBanner("Could not generate PDF report. Please try Export CSV instead.");
+      return false;
     }
   };
 
@@ -1364,9 +1598,9 @@ export function TallybookApp() {
           <div className="flex h-14 items-center justify-between gap-2 px-4">
             <div className="flex items-center gap-2.5">
               <TallyMark className="h-7 w-7" />
-              <h1 className="text-[15px] font-semibold tracking-[-0.02em] text-[#141311]">
+              <span className="text-[15px] font-semibold tracking-[-0.02em] text-[#141311]">
                 Tallybook
-              </h1>
+              </span>
             </div>
 
             <div className="flex items-center gap-2">
@@ -1700,8 +1934,16 @@ export function TallybookApp() {
                     variant="default"
                     pattern="diagonal-weave"
                     spotlight
+                    role="button"
+                    tabIndex={0}
                     onClick={() => setActivePage("settings")}
-                    className="flex cursor-pointer flex-col justify-between p-4"
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        setActivePage("settings");
+                      }
+                    }}
+                    className="flex cursor-pointer flex-col justify-between p-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0D5C46]/35"
                   >
                     <div className="flex items-center justify-between gap-1">
                       <span className="text-[12px] font-medium text-[#524E48]">
@@ -1879,7 +2121,6 @@ export function TallybookApp() {
           onSelectReceipt={(id) => {
             openReceipt(id);
           }}
-          byokKey=""
           isActive={qaOpen}
           resetKey={chatResetKey}
           isExpanded={qaExpanded}

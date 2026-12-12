@@ -27,8 +27,8 @@ Freelancers billing international clients, student treasurers reporting event bu
    - `EXACT_DUPLICATE` & `LIKELY_DUPLICATE` — catches repeated uploads by SHA-256 file hash and fuzzy merchant/date/amount matching.
    - `POLICY_VIOLATION` — checks configurable spending rules (meal limit, single-receipt limit, multilingual alcohol keyword blocking, optional tax requirement).
 5. **Human-in-the-Loop Inspector:** Click any row to view the original receipt side-by-side with per-field confidence scores, edit any field inline, and watch historical FX conversion, flags, totals, charts, and splits recalculate immediately.
-6. **Floating Source-Linked Spending Analyst:** Open the floating **Ask AI** drawer from any tab to ask natural-language questions (*"How much did we spend on Meals in March?"*, *"Which receipts have flags?"*, *"Who owes whom?"*). The assistant streams thinking traces, live deterministic tool calls (`query_receipts`, `get_spending_summary`, `get_split_settlement`), and clickable receipt citations (`R-01`, `R-03`, …) that open the exact source receipt side-by-side.
-7. **Charts, Cost Splitting, and CSV / PDF Export:** Interactive category and weekly spending charts, minimum-transfer *who-owes-whom* cost splitting, and downloadable CSV + formatted PDF reports whose totals reconcile to the cent.
+6. **Floating Source-Linked Spending Analyst:** Open the floating **Ask Tally AI** pop-up from any view to ask natural-language questions (*"How much did we spend on Meals in March?"*, *"Which receipts have flags?"*, *"Who owes whom?"*). The assistant streams live deterministic tool calls (`query_receipts`, `get_spending_summary`, `get_split_settlement`), verified answers, and clickable receipt citations (`R-01`, `R-03`, ...) that open the exact source receipt side-by-side.
+7. **Advanced Analytics, Cost Splitting, and CSV / PDF Export:** Interactive cashflow & cumulative spend charts, category allocation donut, original-currency FX exposure, payer audit-risk matrix, exact minor-unit minimum-transfer *who-owes-whom* cost splitting, and downloadable CSV + formatted PDF reports whose totals reconcile to the cent.
 
 ---
 
@@ -36,7 +36,7 @@ Freelancers billing international clients, student treasurers reporting event bu
 
 | Stage | AI / Deterministic Role | Failure & Guardrail Strategy |
 | --- | --- | --- |
-| **Receipt Vision Extraction** (`/api/extract`) | OpenRouter vision models via Vercel AI SDK (`generateText` + strict Zod parsing) | Multi-model fallback chain (`meta/muse-ember-1.1:free` → `nvidia/nemotron-3.5-super-vl:free` → `google/gemma-4-31b-it:free` → `openrouter/free`). If every remote model fails or hits a rate limit, falls back to local browser OCR via **Tesseract.js**. Unreadable fields are left `null` and flagged — never guessed. |
+| **Receipt Vision Extraction** (`/api/extract`) | OpenRouter vision models via Vercel AI SDK (`generateText` + strict Zod parsing) | Multi-model fallback chain (`meta/muse-ember-1.1:free` → `nvidia/nemotron-3.5-super-vl:free` → `google/gemma-4-31b-it:free` → `google/gemma-4-26b-a4b-it:free`). If every remote model fails or hits a rate limit, falls back to local browser OCR via **Tesseract.js**. Unreadable fields are left `null` and flagged — never guessed. |
 | **Currency Conversion** (`/api/fx`, `src/lib/fx.ts`) | **100% deterministic code** (no LLM math) | Calls Frankfurter historical API (`api.frankfurter.dev/v1/{date}`) with fallback to `@fawazahmed0/currency-api` on jsDelivr. Same-currency skips network calls; results are cached and rounded deterministically. |
 | **Audit & Policy Checks** (`src/lib/audit.ts`) | **100% deterministic code** | Cross-checks line-item sums vs printed totals (both tax-inclusive and tax-exclusive), SHA-256 + fuzzy duplicates, missing/low-confidence fields, and user policy rules on every upload or edit. |
 | **Spending Q&A** (`/api/ask`) | Vercel AI SDK tool calling (`query_receipts`, `get_spending_summary`, `get_split_settlement`) | All totals and filters are computed by deterministic JS tools rather than mental LLM arithmetic. If all remote models are unavailable, a local deterministic query fallback still answers with exact figures and receipt links. |
@@ -45,7 +45,7 @@ Freelancers billing international clients, student treasurers reporting event bu
 
 ## Sample Receipts Pack (Testing All 6 Judge Checks)
 
-All test receipts in [`public/samples/`](public/samples/) are **100% synthetic** (generated via [`scripts/generate-samples.mjs`](scripts/generate-samples.mjs); no real personal receipts). You can upload them manually or click **Load 6 samples** in the app:
+All 25 test receipts in [`public/samples/`](public/samples/) are **100% synthetic** (generated via [`scripts/generate-samples.mjs`](scripts/generate-samples.mjs); no real personal receipts). Click **Load 6 samples** for the fast core demo covering all 6 judge checks below, or click **All 25** to benchmark the full multilingual pack (12+ currencies, PDFs, duplicates, and policy triggers):
 
 | File | Language / Currency | What It Tests |
 | --- | --- | --- |

@@ -1,5 +1,6 @@
 "use client";
 
+import { isValidIsoDate } from "./fx";
 import { parseLocaleNumber, type ExtractedReceiptPayload } from "./openrouter";
 
 export async function sha256Buffer(buffer: ArrayBuffer): Promise<string> {
@@ -90,26 +91,33 @@ async function renderPdfToPngAndText(
 
     for (let p = 1; p <= pageCount; p++) {
       const page = await pdf.getPage(p);
-      const viewport = page.getViewport({ scale: 1.5 });
-      const canvas = document.createElement("canvas");
-      canvas.width = Math.round(viewport.width);
-      canvas.height = Math.round(viewport.height);
-      const ctx = canvas.getContext("2d");
-      if (ctx) {
-        ctx.fillStyle = "#FFFFFF";
-        ctx.fillRect(0, 0, canvas.width, canvas.height);
-        await page.render({ canvas, canvasContext: ctx, viewport }).promise;
-        renderedCanvases.push(canvas);
-      }
       try {
-        const textContent = await page.getTextContent();
-        const pageText = textContent.items
-          .map((it) => ("str" in it ? it.str : ""))
-          .join(" ")
-          .trim();
-        if (pageText) textParts.push(pageText);
-      } catch {
-        // Scanned PDF without text layer — vision model reads the rendered PNG
+        const baseViewport = page.getViewport({ scale: 1 });
+        const maxBase = Math.max(baseViewport.width, baseViewport.height, 1);
+        const safeScale = Math.min(1.5, 1800 / maxBase);
+        const viewport = page.getViewport({ scale: safeScale });
+        const canvas = document.createElement("canvas");
+        canvas.width = Math.max(1, Math.round(viewport.width));
+        canvas.height = Math.max(1, Math.round(viewport.height));
+        const ctx = canvas.getContext("2d");
+        if (ctx) {
+          ctx.fillStyle = "#FFFFFF";
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+          await page.render({ canvas, canvasContext: ctx, viewport }).promise;
+          renderedCanvases.push(canvas);
+        }
+        try {
+          const textContent = await page.getTextContent();
+          const pageText = textContent.items
+            .map((it) => ("str" in it ? it.str : ""))
+            .join(" ")
+            .trim();
+          if (pageText) textParts.push(pageText);
+        } catch {
+          // Scanned PDF without text layer — vision model reads the rendered PNG
+        }
+      } finally {
+        page.cleanup();
       }
     }
 
@@ -156,24 +164,24 @@ export interface PreparedReceiptFile {
   textHint?: string;
 }
 
-function detectFileKindFromBytes(
+function detectMimeFromBytes(
   buffer: ArrayBuffer
-): "pdf" | "image" | "unknown" {
+): "application/pdf" | "image/jpeg" | "image/png" | "image/gif" | "image/webp" | null {
   const b = new Uint8Array(buffer.slice(0, 12));
-  if (b.length < 4) return "unknown";
+  if (b.length < 4) return null;
   // PDF: %PDF-
   if (b[0] === 0x25 && b[1] === 0x50 && b[2] === 0x44 && b[3] === 0x46) {
-    return "pdf";
+    return "application/pdf";
   }
   // JPEG: FF D8 FF
-  if (b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return "image";
-  // PNG: 89 50 4E 47 0D 0A 1A 0A
+  if (b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return "image/jpeg";
+  // PNG: 89 50 4E 47
   if (b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47) {
-    return "image";
+    return "image/png";
   }
   // GIF: GIF8
   if (b[0] === 0x47 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x38) {
-    return "image";
+    return "image/gif";
   }
   // WebP: RIFF....WEBP
   if (
@@ -187,9 +195,9 @@ function detectFileKindFromBytes(
     b[10] === 0x42 &&
     b[11] === 0x50
   ) {
-    return "image";
+    return "image/webp";
   }
-  return "unknown";
+  return null;
 }
 
 export async function prepareReceiptFile(
@@ -203,15 +211,15 @@ export async function prepareReceiptFile(
   }
 
   const buffer = await file.arrayBuffer();
-  const detectedKind = detectFileKindFromBytes(buffer);
-  if (detectedKind === "unknown") {
+  const detectedMime = detectMimeFromBytes(buffer);
+  if (!detectedMime) {
     throw new Error(
       "Unsupported file signature (only valid JPG, PNG, WebP, GIF, or PDF receipts are accepted)"
     );
   }
 
   const fileHash = await sha256Buffer(buffer);
-  const isPdf = detectedKind === "pdf";
+  const isPdf = detectedMime === "application/pdf";
 
   if (isPdf) {
     const { imageDataUrl, extractedText } = await renderPdfToPngAndText(buffer);
@@ -226,12 +234,14 @@ export async function prepareReceiptFile(
     };
   }
 
-  const rawDataUrl = await fileToDataUrl(file);
+  // Wrap in typed Blob so extensionless image files get a valid data:image/* prefix
+  const typedBlob = new Blob([buffer], { type: detectedMime });
+  const rawDataUrl = await fileToDataUrl(typedBlob);
   const imageDataUrl = await resizeImageDataUrl(rawDataUrl, 1400, 0.86);
   const thumbnailDataUrl = await makeCompactThumbnail(imageDataUrl);
   return {
     fileName: file.name,
-    fileType: file.type || "image/png",
+    fileType: detectedMime,
     fileHash,
     imageDataUrl,
     thumbnailDataUrl,
@@ -276,24 +286,36 @@ function parsePlainTextReceipt(
     .filter(Boolean);
   const merchant = lines[0]?.slice(0, 60) || null;
 
-  // Match YYYY-MM-DD or DD.MM.YYYY / DD/MM/YYYY
+  // Match YYYY-MM-DD or DD.MM.YYYY / MM/DD/YYYY with strict calendar validation
   let date: string | null = null;
   const isoDate = cleaned.match(/\b(20\d{2}[-/]\d{2}[-/]\d{2})\b/);
-  const euDate = cleaned.match(/\b(\d{2})[./](\d{2})[./](20\d{2})\b/);
+  const slashDate = cleaned.match(/\b(\d{2})[./](\d{2})[./](20\d{2})\b/);
   if (isoDate) {
-    date = isoDate[1].replace(/\//g, "-");
-  } else if (euDate) {
-    date = `${euDate[3]}-${euDate[2]}-${euDate[1]}`;
+    const candidate = isoDate[1].replace(/\//g, "-");
+    if (isValidIsoDate(candidate)) date = candidate;
+  } else if (slashDate) {
+    const first = slashDate[1];
+    const second = slashDate[2];
+    const year = slashDate[3];
+    const euCandidate = `${year}-${second}-${first}`;
+    const usCandidate = `${year}-${first}-${second}`;
+    if (isValidIsoDate(euCandidate)) {
+      date = euCandidate;
+    } else if (isValidIsoDate(usCandidate)) {
+      date = usCandidate;
+    }
   }
 
   const currencyMatch = cleaned.match(
-    /\b(USD|EUR|GBP|JPY|IDR|INR|SGD|AUD|CAD)\b/
+    /\b(USD|EUR|GBP|JPY|IDR|INR|SGD|AUD|CAD|CHF|KRW|THB|VND|MYR|PHP)\b/
   );
   let currency: string | null = currencyMatch ? currencyMatch[1] : null;
   if (!currency) {
     if (cleaned.includes("€")) currency = "EUR";
     else if (cleaned.includes("£")) currency = "GBP";
     else if (cleaned.includes("¥")) currency = "JPY";
+    else if (cleaned.includes("₩")) currency = "KRW";
+    else if (cleaned.includes("฿")) currency = "THB";
     else if (/\bRp\b/i.test(cleaned)) currency = "IDR";
     else if (cleaned.includes("$")) currency = "USD";
   }

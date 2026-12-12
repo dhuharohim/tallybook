@@ -11,19 +11,42 @@ function pruneExpired(now: number) {
   for (const [k, v] of buckets) {
     if (now >= v.resetAt) buckets.delete(k);
   }
+  // If still full, evict oldest non-saturated bucket first so blocked IPs cannot be evicted by spoof bursts
   if (buckets.size >= MAX_BUCKETS) {
-    const oldestKey = buckets.keys().next().value;
-    if (oldestKey) buckets.delete(oldestKey);
+    let victim: string | undefined;
+    for (const [k, v] of buckets) {
+      if (v.count < 20) {
+        victim = k;
+        break;
+      }
+    }
+    const keyToDelete = victim ?? buckets.keys().next().value;
+    if (keyToDelete) buckets.delete(keyToDelete);
   }
 }
 
 export function getClientIp(req: Request): string {
-  const vercelIp = req.headers.get("x-vercel-forwarded-for")?.split(",")[0]?.trim();
-  if (vercelIp) return vercelIp;
+  // On Vercel, trust ONLY platform-managed x-vercel-forwarded-for (cannot be spoofed by clients)
+  if (process.env.VERCEL === "1") {
+    const vercelIp = req.headers
+      .get("x-vercel-forwarded-for")
+      ?.split(",")
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .pop();
+    return vercelIp || "vercel-unknown";
+  }
+
   const realIp = req.headers.get("x-real-ip")?.trim();
   if (realIp) return realIp;
-  const xff = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim();
-  return xff || "local";
+
+  // Use rightmost hop of XFF (proxy-appended) rather than client-spoofable leftmost entry
+  const xffParts = req.headers
+    .get("x-forwarded-for")
+    ?.split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  return xffParts?.[xffParts.length - 1] || "local";
 }
 
 export function checkRateLimit(

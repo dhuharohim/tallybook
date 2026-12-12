@@ -21,12 +21,12 @@ interface CurrencyPickerProps {
 }
 
 const POPOVER_WIDTH = 290;
-const POPOVER_MAX_HEIGHT = 330;
+const EMPTY_CODES: string[] = [];
 
 export function CurrencyPicker({
   value,
   onChange,
-  excludeCodes = [],
+  excludeCodes = EMPTY_CODES,
   loading = false,
   compact = false,
   align = "left",
@@ -40,9 +40,11 @@ export function CurrencyPicker({
   const [mounted, setMounted] = useState(false);
   const [query, setQuery] = useState("");
   const [coords, setCoords] = useState<{
-    top: number;
+    top?: number;
+    bottom?: number;
     left: number;
-    placement: "up" | "down";
+    width: number;
+    listMaxHeight: number;
   } | null>(null);
 
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -92,25 +94,40 @@ export function CurrencyPicker({
     const vh = window.innerHeight;
     const width = Math.min(POPOVER_WIDTH, vw - 16);
 
-    const spaceBelow = vh - rect.bottom - 12;
-    const spaceAbove = rect.top - 12;
+    const spaceBelow = vh - rect.bottom - 14;
+    const spaceAbove = rect.top - 14;
 
     let placement: "up" | "down" = direction;
-    if (direction === "down" && spaceBelow < 240 && spaceAbove > spaceBelow) {
+    if (direction === "down" && spaceBelow < 220 && spaceAbove > spaceBelow) {
       placement = "up";
-    } else if (direction === "up" && spaceAbove < 240 && spaceBelow > spaceAbove) {
+    } else if (direction === "up" && spaceAbove < 220 && spaceBelow > spaceAbove) {
       placement = "down";
     }
 
     let left = align === "right" ? rect.right - width : rect.left;
     left = Math.max(8, Math.min(left, vw - width - 8));
 
-    const top =
-      placement === "down"
-        ? Math.min(rect.bottom + 6, vh - 120)
-        : Math.max(8, rect.top - Math.min(POPOVER_MAX_HEIGHT, spaceAbove) - 6);
+    const availHeight = placement === "up" ? spaceAbove : spaceBelow;
+    const listMaxHeight = Math.max(120, Math.min(264, Math.floor(availHeight - 54)));
 
-    setCoords({ top, left, placement });
+    const next =
+      placement === "up"
+        ? { bottom: Math.max(8, vh - rect.top + 6), left, width, listMaxHeight }
+        : { top: Math.max(8, rect.bottom + 6), left, width, listMaxHeight };
+
+    setCoords((prev) => {
+      if (
+        prev &&
+        prev.top === next.top &&
+        prev.bottom === next.bottom &&
+        prev.left === next.left &&
+        prev.width === next.width &&
+        prev.listMaxHeight === next.listMaxHeight
+      ) {
+        return prev;
+      }
+      return next;
+    });
   }, [align, direction]);
 
   useLayoutEffect(() => {
@@ -132,18 +149,28 @@ export function CurrencyPicker({
       setOpen(false);
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        e.stopImmediatePropagation();
+        setOpen(false);
+        triggerRef.current?.focus();
+      }
+    };
+    const onScroll = (e: Event) => {
+      // Ignore scrolling inside the popover's own listbox to prevent 60fps reflows
+      if (popoverRef.current?.contains(e.target as Node)) return;
+      updatePosition();
     };
     document.addEventListener("mousedown", onOutside);
-    window.addEventListener("keydown", onKey);
+    window.addEventListener("keydown", onKey, true);
     window.addEventListener("resize", updatePosition);
-    window.addEventListener("scroll", updatePosition, true);
+    window.addEventListener("scroll", onScroll, true);
     return () => {
       clearTimeout(t);
       document.removeEventListener("mousedown", onOutside);
-      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("keydown", onKey, true);
       window.removeEventListener("resize", updatePosition);
-      window.removeEventListener("scroll", updatePosition, true);
+      window.removeEventListener("scroll", onScroll, true);
     };
   }, [open, updatePosition]);
 
@@ -160,9 +187,11 @@ export function CurrencyPicker({
             ref={popoverRef}
             style={{
               position: "fixed",
-              top: `${coords.top}px`,
+              top: coords.top !== undefined ? `${coords.top}px` : undefined,
+              bottom:
+                coords.bottom !== undefined ? `${coords.bottom}px` : undefined,
               left: `${coords.left}px`,
-              width: `${Math.min(POPOVER_WIDTH, window.innerWidth - 16)}px`,
+              width: `${coords.width}px`,
             }}
             className="animate-sheet-in z-[90] overflow-hidden rounded-xl border border-[rgba(20,19,17,0.16)] bg-white shadow-[0_20px_48px_rgba(20,19,17,0.22)]"
           >
@@ -199,7 +228,8 @@ export function CurrencyPicker({
 
             <div
               role="listbox"
-              className="max-h-[264px] overflow-y-auto p-1.5 text-[12px]"
+              style={{ maxHeight: `${coords.listMaxHeight}px` }}
+              className="overflow-y-auto p-1.5 text-[12px]"
             >
               {filtered.length === 0 ? (
                 <div className="px-3 py-6 text-center text-[#7C766E]">

@@ -214,7 +214,8 @@ export function filterReceipts(
     if (!filter.includeExcluded && r.excluded) return false;
     if (
       filter.category &&
-      (r.category || "").toLowerCase() !== filter.category.toLowerCase()
+      (r.category || "Uncategorized").toLowerCase() !==
+        filter.category.toLowerCase()
     ) {
       return false;
     }

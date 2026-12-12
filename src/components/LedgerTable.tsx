@@ -26,7 +26,7 @@ import {
   Select,
   TallyCard,
 } from "@/components/ui/primitives";
-import { formatFxRate, formatMoney } from "@/lib/fx";
+import { formatFxRate, formatMoney, getMatchingFx, isValidIsoDate } from "@/lib/fx";
 import { formatFlagLabel } from "@/lib/labels";
 import { EXPENSE_CATEGORIES, type ReceiptRecord } from "@/lib/types";
 
@@ -73,7 +73,8 @@ function StatusSummary({ receipt }: { receipt: ReceiptRecord }) {
     );
   }
 
-  const primary = receipt.flags[0];
+  const primary =
+    receipt.flags.find((f) => f.severity === "error") ?? receipt.flags[0];
   const variant = primary.severity === "error" ? "danger" : "warning";
 
   return (
@@ -117,7 +118,7 @@ export function LedgerTable({
   const availableMonths = useMemo(() => {
     const set = new Set<string>();
     for (const r of receipts) {
-      if (r.date && /^\d{4}-\d{2}/.test(r.date)) {
+      if (r.date && isValidIsoDate(r.date)) {
         set.add(r.date.slice(0, 7));
       }
     }
@@ -191,20 +192,27 @@ export function LedgerTable({
         return da.localeCompare(db) * mult;
       }
       if (sortKey === "fxRate") {
-        const ra = a.fx?.rate ?? -1;
-        const rb = b.fx?.rate ?? -1;
-        if (ra === rb) return (a.total ?? -1) - (b.total ?? -1);
+        const ra = getMatchingFx(a, targetCurrency)?.rate ?? null;
+        const rb = getMatchingFx(b, targetCurrency)?.rate ?? null;
+        if (ra === null && rb === null) return (receiptNumericId(a.id) - receiptNumericId(b.id)) * mult;
+        if (ra === null) return 1;
+        if (rb === null) return -1;
+        if (ra === rb) return (a.total ?? 0) - (b.total ?? 0);
         return (ra - rb) * mult;
       }
       if (sortKey === "converted") {
-        const ca = a.fx?.convertedTotal ?? -1;
-        const cb = b.fx?.convertedTotal ?? -1;
+        const ca = getMatchingFx(a, targetCurrency)?.convertedTotal ?? null;
+        const cb = getMatchingFx(b, targetCurrency)?.convertedTotal ?? null;
+        if (ca === null && cb === null) return (receiptNumericId(a.id) - receiptNumericId(b.id)) * mult;
+        if (ca === null) return 1;
+        if (cb === null) return -1;
         return (ca - cb) * mult;
       }
       return (receiptNumericId(a.id) - receiptNumericId(b.id)) * mult;
     });
   }, [
     receipts,
+    targetCurrency,
     filter,
     categoryFilter,
     dateFilter,
@@ -408,6 +416,7 @@ export function LedgerTable({
               className="h-8"
             >
               <option value="id:asc">Receipt ID (A–Z)</option>
+              <option value="id:desc">Receipt ID (Z–A)</option>
               <option value="date:desc">Date (Newest)</option>
               <option value="date:asc">Date (Oldest)</option>
               <option value="converted:desc">Converted (Highest)</option>
@@ -441,6 +450,7 @@ export function LedgerTable({
           <div className="divide-y divide-[rgba(20,19,17,0.08)] bg-white/85 md:hidden">
             {paginated.map((r) => {
               const isSelected = r.id === selectedId;
+              const validFx = getMatchingFx(r, targetCurrency);
               return (
                 <div
                   key={r.id}
@@ -510,8 +520,8 @@ export function LedgerTable({
                                 : "text-[#141311]"
                             }`}
                           >
-                            {r.fx
-                              ? formatMoney(r.fx.convertedTotal, targetCurrency)
+                            {validFx
+                              ? formatMoney(validFx.convertedTotal, targetCurrency)
                               : "—"}
                           </div>
                         )}
@@ -589,12 +599,14 @@ export function LedgerTable({
               <tbody className="divide-y divide-[rgba(20,19,17,0.07)] text-[13px]">
                 {paginated.map((r) => {
                   const isSelected = r.id === selectedId;
+                  const validFx = getMatchingFx(r, targetCurrency);
                   return (
                     <tr
                       key={r.id}
                       tabIndex={0}
                       onClick={() => onSelect(r.id)}
                       onKeyDown={(e) => {
+                        if (e.target !== e.currentTarget) return;
                         if (e.key === "Enter" || e.key === " ") {
                           e.preventDefault();
                           onSelect(r.id);
@@ -676,22 +688,22 @@ export function LedgerTable({
                                 Fetching rate...
                               </div>
                             ) : (
-                              r.fx &&
-                              r.fx.source !== "same-currency" && (
+                              validFx &&
+                              validFx.source !== "same-currency" && (
                                 <div className="mt-0.5 inline-flex items-center gap-1 text-[10px] text-[#7C766E]">
                                   <span
                                     className={
-                                      r.fx.rateMode === "agreed"
+                                      validFx.rateMode === "agreed"
                                         ? "font-semibold text-[#B67B2A]"
                                         : "text-[#0D5C46]"
                                     }
                                   >
-                                    {r.fx.rateMode === "agreed"
+                                    {validFx.rateMode === "agreed"
                                       ? "Agreed"
                                       : "Daily"}
                                   </span>
                                   <span>
-                                    {formatFxRate(r.fx.rate)} · {r.fx.rateDate}
+                                    {formatFxRate(validFx.rate)} · {validFx.rateDate}
                                   </span>
                                 </div>
                               )
@@ -713,12 +725,12 @@ export function LedgerTable({
                           </span>
                         ) : r.excluded ? (
                           <span className="line-through text-[#7C766E]">
-                            {r.fx
-                              ? formatMoney(r.fx.convertedTotal, targetCurrency)
+                            {validFx
+                              ? formatMoney(validFx.convertedTotal, targetCurrency)
                               : "—"}
                           </span>
-                        ) : r.fx ? (
-                          formatMoney(r.fx.convertedTotal, targetCurrency)
+                        ) : validFx ? (
+                          formatMoney(validFx.convertedTotal, targetCurrency)
                         ) : (
                           <span className="text-[#7C766E]">—</span>
                         )}
@@ -731,6 +743,7 @@ export function LedgerTable({
                       <td
                         className="whitespace-nowrap py-3 pl-2 pr-4 text-right"
                         onClick={(e) => e.stopPropagation()}
+                        onKeyDown={(e) => e.stopPropagation()}
                       >
                         <div className="inline-flex items-center gap-1">
                           <Button
@@ -738,6 +751,11 @@ export function LedgerTable({
                             variant={r.excluded ? "primary" : "ghost"}
                             size="icon"
                             onClick={() => onToggleExclude(r.id)}
+                            aria-label={
+                              r.excluded
+                                ? `Include receipt ${r.id} in totals`
+                                : `Exclude receipt ${r.id} from totals`
+                            }
                             title={
                               r.excluded
                                 ? "Include in totals"
@@ -752,6 +770,7 @@ export function LedgerTable({
                             variant="ghost"
                             size="icon"
                             onClick={() => onDelete(r.id)}
+                            aria-label={`Delete receipt ${r.id}`}
                             title="Delete receipt"
                             className="h-8 w-8 text-[#7C766E] hover:bg-[#FEF2F2] hover:text-[#C82829]"
                           >

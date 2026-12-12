@@ -19,7 +19,7 @@ import {
   Select,
   TallyCard,
 } from "@/components/ui/primitives";
-import { formatMoney } from "@/lib/fx";
+import { formatMoney, getMatchingFx } from "@/lib/fx";
 import type { ReceiptRecord, SplitSummary } from "@/lib/types";
 
 interface SplitCostsPanelProps {
@@ -57,19 +57,25 @@ export function SplitCostsPanel({
   const [pageSize, setPageSize] = useState(10);
 
   const includedReceipts = useMemo(
-    () => receipts.filter((r) => !r.excluded && r.fx),
-    [receipts]
+    () =>
+      receipts.filter(
+        (r) => !r.excluded && Boolean(getMatchingFx(r, split.currency))
+      ),
+    [receipts, split.currency]
   );
 
   useEffect(() => {
     if (!members.includes(bulkPayer) && members.length > 0) {
       setBulkPayer(members[0]);
     }
+    if (payerFilter !== "all" && !members.includes(payerFilter)) {
+      setPayerFilter("all");
+    }
     setBulkSplitMembers((prev) => {
       const valid = prev.filter((m) => members.includes(m));
       return valid.length > 0 ? valid : [...members];
     });
-  }, [members, bulkPayer]);
+  }, [members, bulkPayer, payerFilter]);
 
   const filtered = useMemo(() => {
     return includedReceipts.filter((r) => {
@@ -93,9 +99,9 @@ export function SplitCostsPanel({
   }, [search, payerFilter, pageSize]);
 
   useEffect(() => {
-    const validSet = new Set(includedReceipts.map((r) => r.id));
+    const validSet = new Set(filtered.map((r) => r.id));
     setSelectedIds((prev) => prev.filter((id) => validSet.has(id)));
-  }, [includedReceipts]);
+  }, [filtered]);
 
   const allPageSelected =
     paginated.length > 0 && paginated.every((r) => selectedIds.includes(r.id));
@@ -484,7 +490,10 @@ export function SplitCostsPanel({
                           {r.merchant || r.fileName}
                         </span>
                         <span className="font-mono text-[12px] font-semibold tabular-nums text-[#524E48]">
-                          {formatMoney(r.fx!.convertedTotal, split.currency)}
+                          {formatMoney(
+                            getMatchingFx(r, split.currency)?.convertedTotal ?? null,
+                            split.currency
+                          )}
                         </span>
                       </div>
                     </div>

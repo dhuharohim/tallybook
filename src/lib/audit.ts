@@ -55,11 +55,37 @@ const ALCOHOL_REGEX = new RegExp(
 );
 
 const NON_ALCOHOL_EXCLUSION_RE =
-  /\b(ginger\s+ale|root\s+beer|non[-\s]?alcoholic|alcohol[-\s]?free|0\.0%|0%|vinegar|cooking\s+wine|bir\s+pletok)\b/i;
+  /\b(ginger\s+ale|root\s+beer|non[-\s]?alcoholic|alcohol[-\s]?free|0\.0%|0%|vinegar|cooking\s+wine|bir\s+pletok)\b/gi;
 
 function isAlcoholText(text: string): boolean {
-  if (NON_ALCOHOL_EXCLUSION_RE.test(text)) return false;
-  return ALCOHOL_REGEX.test(text);
+  // Strip explicitly non-alcoholic phrases first so mixed items like "Root Beer & Draft Beer" still trigger
+  const cleaned = text.replace(NON_ALCOHOL_EXCLUSION_RE, " ");
+  return ALCOHOL_REGEX.test(cleaned);
+}
+
+const UNSPACED_SCRIPT_RE = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}]/u;
+
+export function buildCustomKeywordRegex(kw: string): RegExp {
+  const escaped = kw.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  if (UNSPACED_SCRIPT_RE.test(kw)) {
+    return new RegExp(escaped, "iu");
+  }
+  return new RegExp(`(^|[^\\p{L}\\p{N}])${escaped}([^\\p{L}\\p{N}]|$)`, "iu");
+}
+
+export function matchCustomKeyword(
+  receipt: Pick<ReceiptRecord, "lineItems" | "merchant">,
+  kw: string
+): { matchedItem?: string; matchedMerchant?: string } | null {
+  const cleaned = kw.trim();
+  if (!cleaned) return null;
+  const re = buildCustomKeywordRegex(cleaned);
+  const matchedItem = receipt.lineItems.find((item) => re.test(item.description));
+  if (matchedItem) return { matchedItem: matchedItem.description };
+  if (receipt.merchant && re.test(receipt.merchant)) {
+    return { matchedMerchant: receipt.merchant };
+  }
+  return null;
 }
 
 export function normalizeMerchant(name: string | null): string {
@@ -212,23 +238,22 @@ export function checkPolicyViolations(
     .filter((k) => k.length > 0);
 
   if (customKeywords.length > 0) {
-    for (const kw of customKeywords) {
-      const escaped = kw.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-      const re = new RegExp(`(^|[^\\p{L}\\p{N}])${escaped}([^\\p{L}\\p{N}]|$)`, "iu");
-      const matchedItem = receipt.lineItems.find((item) =>
-        re.test(item.description)
-      );
-      const matchedMerchant =
-        !matchedItem && receipt.merchant && re.test(receipt.merchant);
-      if (matchedItem || matchedMerchant) {
+    for (let kwIdx = 0; kwIdx < customKeywords.length; kwIdx++) {
+      const kw = customKeywords[kwIdx];
+      const match = matchCustomKeyword(receipt, kw);
+      if (match) {
+        const asciiSlug = kw
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, "-")
+          .replace(/^-|-$/g, "");
         flags.push({
-          id: `${receipt.id}-policy-kw-${kw.toLowerCase().replace(/\W+/g, "-")}`,
+          id: `${receipt.id}-policy-kw-${kwIdx}-${asciiSlug || "u"}`,
           code: "POLICY_VIOLATION",
           severity: "warning",
           field: "lineItems",
-          message: matchedItem
-            ? `Custom policy rule "${kw}" flagged line item: "${matchedItem.description}".`
-            : `Custom policy rule "${kw}" flagged merchant: "${receipt.merchant}".`,
+          message: match.matchedItem
+            ? `Custom policy rule "${kw}" flagged line item: "${match.matchedItem}".`
+            : `Custom policy rule "${kw}" flagged merchant: "${match.matchedMerchant}".`,
         });
       }
     }

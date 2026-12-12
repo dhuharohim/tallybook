@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   Check,
   EyeOff,
@@ -127,9 +127,18 @@ export function ReceiptInspector({
     receipt ? buildDraft(receipt) : null
   );
   const [savedFlash, setSavedFlash] = useState(false);
+  const flashTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const formId = useId();
+
+  useEffect(() => {
+    return () => {
+      if (flashTimerRef.current) clearTimeout(flashTimerRef.current);
+    };
+  }, []);
 
   // Sync draft when switching to a different receipt
   useEffect(() => {
+    if (flashTimerRef.current) clearTimeout(flashTimerRef.current);
     if (receipt) {
       setDraft(buildDraft(receipt));
       setSavedFlash(false);
@@ -157,7 +166,26 @@ export function ReceiptInspector({
   if (!receipt || !draft) return null;
 
   const isEdited = (key: string) => receipt.userEditedFields.includes(key);
-  const lineMath = computeExpectedLineTotal(receipt);
+  // Compute expected line sum from LIVE draft values so "Use line sum" reflects unsaved line-item edits
+  const draftTotalNum =
+    draft.total.trim() === ""
+      ? null
+      : Number.isFinite(Number(draft.total))
+        ? Number(draft.total)
+        : null;
+  const draftTaxNum =
+    draft.tax.trim() === ""
+      ? null
+      : Number.isFinite(Number(draft.tax))
+        ? Number(draft.tax)
+        : null;
+  const lineMath = computeExpectedLineTotal({
+    ...receipt,
+    total: draftTotalNum,
+    tax: draftTaxNum,
+    currency: draft.currency.trim().toUpperCase() || receipt.currency,
+    lineItems: draft.lineItems,
+  });
   const lineSum = draft.lineItems.reduce(
     (s, item) => s + (typeof item.amount === "number" ? item.amount : 0),
     0
@@ -250,8 +278,21 @@ export function ReceiptInspector({
       needsFxRefresh
     );
 
+    // Normalize draft to match persisted values so isDirty clears immediately after save
+    setDraft({
+      merchant: nextMerchant ?? "",
+      date: nextDate ?? "",
+      category: nextCategory ?? "",
+      total: nextTotal !== null ? String(nextTotal) : "",
+      currency: nextCurrency ?? "",
+      tax: nextTax !== null ? String(nextTax) : "",
+      paidBy: draft.paidBy,
+      lineItems: draft.lineItems.map((li) => ({ ...li })),
+    });
+
+    if (flashTimerRef.current) clearTimeout(flashTimerRef.current);
     setSavedFlash(true);
-    setTimeout(() => setSavedFlash(false), 1800);
+    flashTimerRef.current = setTimeout(() => setSavedFlash(false), 1800);
   };
 
   const handleDiscard = () => {
@@ -261,10 +302,14 @@ export function ReceiptInspector({
   const fieldLabel = (
     label: string,
     key: keyof FieldConfidence,
-    isMissing: boolean
+    isMissing: boolean,
+    htmlFor?: string
   ) => (
     <div className="mb-1.5 flex items-center justify-between gap-2">
-      <label className="text-[11px] font-semibold uppercase tracking-[0.03em] text-[#524E48]">
+      <label
+        htmlFor={htmlFor}
+        className="text-[11px] font-semibold uppercase tracking-[0.03em] text-[#524E48]"
+      >
         {label}
       </label>
       <ConfidenceMeta
@@ -517,8 +562,9 @@ export function ReceiptInspector({
         {/* Right Pane: Draft Form (Explicit Save / Discard!) */}
         <div className="space-y-4 p-4 sm:p-5 lg:col-span-7 lg:overflow-y-auto">
           <div>
-            {fieldLabel("Merchant", "merchant", !draft.merchant.trim())}
+            {fieldLabel("Merchant", "merchant", !draft.merchant.trim(), `${formId}-merchant`)}
             <Input
+              id={`${formId}-merchant`}
               type="text"
               value={draft.merchant}
               placeholder="Merchant name"
@@ -531,8 +577,9 @@ export function ReceiptInspector({
 
           <div className="grid grid-cols-2 gap-3">
             <div>
-              {fieldLabel("Date", "date", !draft.date)}
+              {fieldLabel("Date", "date", !draft.date, `${formId}-date`)}
               <Input
+                id={`${formId}-date`}
                 type="date"
                 mono
                 value={draft.date}
@@ -544,8 +591,9 @@ export function ReceiptInspector({
             </div>
 
             <div>
-              {fieldLabel("Category", "category", !draft.category)}
+              {fieldLabel("Category", "category", !draft.category, `${formId}-category`)}
               <Select
+                id={`${formId}-category`}
                 value={draft.category}
                 invalid={!draft.category}
                 onChange={(e) =>
@@ -564,8 +612,9 @@ export function ReceiptInspector({
 
           <div className="grid grid-cols-3 gap-3">
             <div>
-              {fieldLabel("Total", "total", draft.total.trim() === "")}
+              {fieldLabel("Total", "total", draft.total.trim() === "", `${formId}-total`)}
               <Input
+                id={`${formId}-total`}
                 type="number"
                 step="any"
                 mono
@@ -594,8 +643,9 @@ export function ReceiptInspector({
             </div>
 
             <div>
-              {fieldLabel("Tax", "tax", false)}
+              {fieldLabel("Tax", "tax", false, `${formId}-tax`)}
               <Input
+                id={`${formId}-tax`}
                 type="number"
                 step="any"
                 mono
@@ -610,10 +660,14 @@ export function ReceiptInspector({
 
           {members.length > 0 && (
             <div>
-              <label className="mb-1.5 block text-[11px] font-semibold uppercase tracking-[0.03em] text-[#524E48]">
+              <label
+                htmlFor={`${formId}-paidBy`}
+                className="mb-1.5 block text-[11px] font-semibold uppercase tracking-[0.03em] text-[#524E48]"
+              >
                 Paid by
               </label>
               <Select
+                id={`${formId}-paidBy`}
                 value={draft.paidBy}
                 onChange={(e) =>
                   setDraft((p) => (p ? { ...p, paidBy: e.target.value } : p))

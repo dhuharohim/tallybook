@@ -21,7 +21,7 @@ export interface ProcessingJob {
 
 interface ReceiptDropzoneProps {
   onFilesSelected: (files: File[]) => void;
-  onLoadSamples: () => void;
+  onLoadSamples: (mode: "core" | "all") => void;
   onTestDuplicate: () => void;
   hasReceipts: boolean;
   isBusy: boolean;
@@ -57,12 +57,13 @@ export function ReceiptDropzone({
       <div
         onDragOver={(e) => {
           e.preventDefault();
-          setDragOver(true);
+          if (!isBusy) setDragOver(true);
         }}
         onDragLeave={() => setDragOver(false)}
         onDrop={(e) => {
           e.preventDefault();
           setDragOver(false);
+          if (isBusy) return;
           handleFiles(e.dataTransfer.files);
         }}
         className={`p-3.5 transition-colors duration-150 sm:p-4 ${
@@ -127,18 +128,31 @@ export function ReceiptDropzone({
               Upload files
             </Button>
 
-            <Button
-              type="button"
-              variant="secondary"
-              size="sm"
-              disabled={isBusy}
-              onClick={onLoadSamples}
-              className="h-9 px-3.5"
-              title="Loads 25 synthetic sample receipts across 12+ currencies, PDFs, mismatches, policy triggers, and blurry image"
-            >
-              <FileStack className="h-3.5 w-3.5 text-[#524E48]" strokeWidth={1.65} />
-              Load 25 samples
-            </Button>
+            <div className="inline-flex">
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                disabled={isBusy}
+                onClick={() => onLoadSamples("core")}
+                className="h-9 rounded-r-none border-r-0 px-3"
+                title="Fast demo: loads 6 core receipts (JPY, German PDF EUR, IDR, USD, mismatch/alcohol GBP, unreadable)"
+              >
+                <FileStack className="h-3.5 w-3.5 text-[#524E48]" strokeWidth={1.65} />
+                Load 6 samples
+              </Button>
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                disabled={isBusy}
+                onClick={() => onLoadSamples("all")}
+                className="h-9 rounded-l-none px-2.5 font-mono text-[11px] text-[#0D5C46]"
+                title="Full benchmark pack: loads all 25 multilingual receipts across 12+ currencies"
+              >
+                All 25
+              </Button>
+            </div>
 
             {hasReceipts && (
               <Button
@@ -160,7 +174,31 @@ export function ReceiptDropzone({
 
       {jobs.length > 0 && (
         <div className="border-t border-[rgba(20,19,17,0.08)] bg-[#FAF8F4]/90 px-4 py-2.5">
-          <div className="flex flex-wrap gap-1.5">
+          {jobs.length > 3 && (
+            <div className="mb-2 flex items-center justify-between gap-2 text-[11.5px] text-[#524E48]">
+              <span className="font-mono font-medium tabular-nums text-[#141311]">
+                {jobs.filter((j) => j.stage === "done").length} / {jobs.length} extracted
+                {jobs.some((j) => j.stage === "error") && (
+                  <span className="ml-2 text-[#C82829]">
+                    ({jobs.filter((j) => j.stage === "error").length} failed)
+                  </span>
+                )}
+              </span>
+              <div className="h-1.5 w-32 overflow-hidden rounded-full bg-[#E5E0D5]">
+                <div
+                  className="h-full rounded-full bg-[#0D5C46] transition-[width] duration-300"
+                  style={{
+                    width: `${Math.round(
+                      (jobs.filter((j) => j.stage === "done" || j.stage === "error").length /
+                        jobs.length) *
+                        100
+                    )}%`,
+                  }}
+                />
+              </div>
+            </div>
+          )}
+          <div className="flex max-h-32 flex-wrap gap-1.5 overflow-y-auto">
             {jobs.map((job) => (
               <div
                 key={job.id}

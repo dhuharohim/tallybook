@@ -14,7 +14,7 @@ import {
   filterReceipts,
   MONTH_NAMES,
 } from "@/lib/analytics";
-import { formatMoney, roundCurrency } from "@/lib/fx";
+import { formatFxRate, formatMoney, getMatchingFx, roundCurrency } from "@/lib/fx";
 import {
   getChatModelChain,
   resolveOpenRouterClient,
@@ -27,14 +27,14 @@ import { EXPENSE_CATEGORIES, type ReceiptRecord } from "@/lib/types";
 export const maxDuration = 60;
 
 const AskBodySchema = z.object({
-  messages: z.array(z.unknown()).max(40).optional(),
+  messages: z.array(z.unknown()).max(120).optional(),
   question: z.string().max(1500).optional(),
   targetCurrency: z
     .string()
     .regex(/^[A-Za-z]{3}$/)
     .default("USD"),
   members: z.array(z.string().max(80)).max(30).default([]),
-  receipts: z.array(z.unknown()).max(100).default([]),
+  receipts: z.array(z.unknown()).max(120).default([]),
 });
 
 function deterministicFallbackAnswer(
@@ -49,7 +49,7 @@ function deterministicFallbackAnswer(
   if (/\b(owe|owes|split|settle|reimburse)\b/.test(q)) {
     const split = computeSplitSettlement(receipts, members, targetCurrency);
     const activeIds = receipts
-      .filter((r) => !r.excluded && r.fx)
+      .filter((r) => !r.excluded && Boolean(getMatchingFx(r, targetCurrency)))
       .map((r) => `[${r.id}]`)
       .join(", ");
     const lines =
@@ -83,17 +83,20 @@ function deterministicFallbackAnswer(
   }
 
   if (/\b(currency|currencies|fx|exchange|rate|rates)\b/.test(q)) {
-    const active = receipts.filter((r) => !r.excluded && r.fx);
+    const active = receipts.filter(
+      (r) => !r.excluded && Boolean(getMatchingFx(r, targetCurrency))
+    );
     if (active.length === 0) {
       return "No converted receipts are available to compare exchange rates.";
     }
     const rows = active
-      .map(
-        (r) =>
-          `- **[${r.id}]** ${r.merchant || r.fileName}: ${formatMoney(r.total, r.currency)} → **${formatMoney(r.fx!.convertedTotal, targetCurrency)}** (rate ${r.fx!.rate.toFixed(5)} on ${r.fx!.rateDate}, ${r.fx!.source})`
-      )
+      .map((r) => {
+        const fx = getMatchingFx(r, targetCurrency)!;
+        const mode = fx.rateMode === "agreed" ? "agreed rate" : fx.source;
+        return `- **[${r.id}]** ${r.merchant || r.fileName}: ${formatMoney(r.total, r.currency)} → **${formatMoney(fx.convertedTotal, targetCurrency)}** (rate ${formatFxRate(fx.rate)} on ${fx.rateDate}, ${mode})`;
+      })
       .join("\n");
-    return `Spending converted to **${targetCurrency}** using historical rates:\n\n${rows}\n\n**Total:** ${formatMoney(summary.totalConverted, targetCurrency)}`;
+    return `Spending converted to **${targetCurrency}** using historical/agreed rates:\n\n${rows}\n\n**Total:** ${formatMoney(summary.totalConverted, targetCurrency)}`;
   }
 
   // Word-boundary matching so "another" never matches "other" and "maybe" never matches "may"
@@ -125,20 +128,20 @@ function deterministicFallbackAnswer(
       return `No included receipts matched **${scope}**. Total is **${formatMoney(0, targetCurrency)}**.`;
     }
     const list = matched
-      .map(
-        (r) =>
-          `- **[${r.id}]** ${r.merchant || r.fileName} (${r.date || "no date"}): **${formatMoney(r.fx?.convertedTotal ?? null, targetCurrency)}**`
-      )
+      .map((r) => {
+        const fx = getMatchingFx(r, targetCurrency);
+        return `- **[${r.id}]** ${r.merchant || r.fileName} (${r.date || "no date"}): **${formatMoney(fx?.convertedTotal ?? null, targetCurrency)}**`;
+      })
       .join("\n");
     return `Total spending for **${scope}** is **${formatMoney(sum, targetCurrency)}** across ${matched.length} receipt(s):\n\n${list}`;
   }
 
   const receiptRefs = receipts
     .filter((r) => !r.excluded)
-    .map(
-      (r) =>
-        `- **[${r.id}]** ${r.merchant || r.fileName} (${r.category || "Uncategorized"}): ${formatMoney(r.fx?.convertedTotal ?? null, targetCurrency)}`
-    )
+    .map((r) => {
+      const fx = getMatchingFx(r, targetCurrency);
+      return `- **[${r.id}]** ${r.merchant || r.fileName} (${r.category || "Uncategorized"}): ${formatMoney(fx?.convertedTotal ?? null, targetCurrency)}`;
+    })
     .join("\n");
 
   return `Across **${summary.includedCount}** included receipt(s), total spending is **${formatMoney(summary.totalConverted, targetCurrency)}** (tax: ${formatMoney(summary.totalTaxConverted, targetCurrency)}).\n\n${receiptRefs}`;
@@ -215,7 +218,7 @@ export async function POST(req: NextRequest) {
           type: "text-delta",
           id,
           delta:
-            "No receipts are loaded yet. Upload receipts or click **Load 6 samples** first, then ask about totals, categories, flags, or cost splits.",
+            "No receipts are loaded yet. Upload receipts or load sample receipts first, then ask about totals, categories, flags, or cost splits.",
         });
         writer.write({ type: "text-end", id });
       },
@@ -273,23 +276,30 @@ export async function POST(req: NextRequest) {
           count: matched.length,
           totalConverted,
           totalTax,
-          receipts: matched.map((r) => ({
-            id: r.id,
-            merchant: r.merchant,
-            date: r.date,
-            category: r.category,
-            originalTotal: r.total,
-            originalCurrency: r.currency,
-            convertedTotal:
-              r.fx && r.fx.to.toUpperCase() === targetCurrency
-                ? r.fx.convertedTotal
-                : null,
-            fxRate: r.fx?.rate ?? null,
-            fxRateDate: r.fx?.rateDate ?? null,
-            paidBy: r.paidBy,
-            excluded: r.excluded,
-            flags: r.flags.map((f) => `${f.code}: ${f.message}`),
-          })),
+          receipts: matched.map((r) => {
+            const validFx = getMatchingFx(r, targetCurrency);
+            return {
+              id: r.id,
+              merchant: r.merchant,
+              date: r.date,
+              category: r.category,
+              originalTotal: r.total,
+              originalCurrency: r.currency,
+              convertedTotal: validFx?.convertedTotal ?? null,
+              fxRate: validFx?.rate ?? null,
+              fxRateDate: validFx?.rateDate ?? null,
+              fxSource: validFx?.source ?? null,
+              fxRateMode: validFx?.rateMode ?? null,
+              lineItems: r.lineItems.slice(0, 15).map((li) => ({
+                description: li.description,
+                quantity: li.quantity,
+                amount: li.amount,
+              })),
+              paidBy: r.paidBy,
+              excluded: r.excluded,
+              flags: r.flags.map((f) => `${f.code}: ${f.message}`),
+            };
+          }),
         };
       },
     }),
@@ -358,6 +368,7 @@ ${receiptCatalog}`;
         const deadline = Date.now() + 48_000;
 
         for (const modelId of models) {
+          if (req.signal.aborted) return;
           const remainingMs = deadline - Date.now();
           if (remainingMs < 5000) break;
 
@@ -371,7 +382,10 @@ ${receiptCatalog}`;
               temperature: 0,
               maxOutputTokens: 1200,
               maxRetries: 0,
-              abortSignal: AbortSignal.timeout(Math.min(22_000, remainingMs)),
+              abortSignal: AbortSignal.any([
+                req.signal,
+                AbortSignal.timeout(Math.min(22_000, remainingMs)),
+              ]),
             });
 
             const uiStream = result.toUIMessageStream({
@@ -381,9 +395,15 @@ ${receiptCatalog}`;
             const reader = uiStream.getReader();
             let emittedText = false;
             let failed = false;
+            // Buffer pre-text chunks (tool calls/results) so a failed attempt never leaks orphaned tool parts
+            const preTextBuffer: Array<Parameters<typeof writer.write>[0]> = [];
 
             try {
               while (true) {
+                if (req.signal.aborted) {
+                  await reader.cancel();
+                  return;
+                }
                 const { done, value } = await reader.read();
                 if (done) break;
                 if (
@@ -399,10 +419,20 @@ ${receiptCatalog}`;
                     break;
                   }
                 }
-                if (value.type === "text-delta") {
-                  emittedText = true;
+                if (!emittedText) {
+                  if (value.type === "text-delta") {
+                    emittedText = true;
+                    for (const buffered of preTextBuffer) {
+                      writer.write(buffered);
+                    }
+                    preTextBuffer.length = 0;
+                    writer.write(value);
+                  } else {
+                    preTextBuffer.push(value);
+                  }
+                } else {
+                  writer.write(value);
                 }
-                writer.write(value);
               }
             } finally {
               reader.releaseLock();
@@ -412,10 +442,13 @@ ${receiptCatalog}`;
               return;
             }
           } catch {
+            if (req.signal.aborted) return;
             // Fall through to next model
           }
         }
       }
+
+      if (req.signal.aborted) return;
 
       // Deterministic local fallback if every remote model is rate-limited or offline
       const fallbackText = deterministicFallbackAnswer(

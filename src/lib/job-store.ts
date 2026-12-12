@@ -22,6 +22,7 @@ export interface PersistedPendingJob {
 const DB_NAME = "tallybook_jobs_db";
 const STORE_NAME = "pending_jobs";
 const DB_VERSION = 1;
+const JOB_TTL_MS = 6 * 60 * 60 * 1000;
 
 function openJobsDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -37,75 +38,92 @@ function openJobsDb(): Promise<IDBDatabase> {
       }
     };
     req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
+    req.onerror = () => reject(req.error ?? new Error("IndexedDB open failed"));
+    req.onblocked = () => reject(new Error("IndexedDB open blocked"));
+  });
+}
+
+function awaitTx(tx: IDBTransaction): Promise<void> {
+  return new Promise((resolve, reject) => {
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error ?? new Error("IndexedDB tx error"));
+    tx.onabort = () => reject(tx.error ?? new Error("IndexedDB tx aborted"));
   });
 }
 
 export async function savePendingJobs(jobs: PersistedPendingJob[]): Promise<void> {
   if (jobs.length === 0) return;
+  let db: IDBDatabase | null = null;
   try {
-    const db = await openJobsDb();
-    await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(STORE_NAME, "readwrite");
-      const store = tx.objectStore(STORE_NAME);
-      for (const job of jobs) {
-        store.put(job);
-      }
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error);
-    });
-    db.close();
+    db = await openJobsDb();
+    const tx = db.transaction(STORE_NAME, "readwrite");
+    const store = tx.objectStore(STORE_NAME);
+    for (const job of jobs) {
+      store.put(job);
+    }
+    await awaitTx(tx);
   } catch {
-    // Graceful no-op in restricted private browsing
+    // Graceful no-op in restricted private browsing or quota limits
+  } finally {
+    db?.close();
   }
 }
 
 export async function removePendingJob(id: string): Promise<void> {
+  let db: IDBDatabase | null = null;
   try {
-    const db = await openJobsDb();
-    await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(STORE_NAME, "readwrite");
-      tx.objectStore(STORE_NAME).delete(id);
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error);
-    });
-    db.close();
+    db = await openJobsDb();
+    const tx = db.transaction(STORE_NAME, "readwrite");
+    tx.objectStore(STORE_NAME).delete(id);
+    await awaitTx(tx);
   } catch {
     // Ignore storage errors
+  } finally {
+    db?.close();
   }
 }
 
 export async function loadPendingJobs(): Promise<PersistedPendingJob[]> {
+  let db: IDBDatabase | null = null;
   try {
-    const db = await openJobsDb();
+    db = await openJobsDb();
+    const tx = db.transaction(STORE_NAME, "readwrite");
+    const store = tx.objectStore(STORE_NAME);
     const list = await new Promise<PersistedPendingJob[]>((resolve, reject) => {
-      const tx = db.transaction(STORE_NAME, "readonly");
-      const req = tx.objectStore(STORE_NAME).getAll();
+      const req = store.getAll();
       req.onsuccess = () => resolve((req.result as PersistedPendingJob[]) || []);
-      req.onerror = () => reject(req.error);
+      req.onerror = () => reject(req.error ?? new Error("IndexedDB getAll failed"));
     });
-    db.close();
-    // Expire stale jobs older than 6 hours
-    const cutoff = Date.now() - 6 * 60 * 60 * 1000;
-    return list
-      .filter((j) => j.createdAt >= cutoff)
-      .sort((a, b) => a.createdAt - b.createdAt);
+
+    const cutoff = Date.now() - JOB_TTL_MS;
+    const valid: PersistedPendingJob[] = [];
+    for (const j of list) {
+      if (j.createdAt >= cutoff) {
+        valid.push(j);
+      } else {
+        // Actively prune expired multi-MB blobs from IndexedDB
+        store.delete(j.id);
+      }
+    }
+    await awaitTx(tx);
+    return valid.sort((a, b) => a.createdAt - b.createdAt);
   } catch {
     return [];
+  } finally {
+    db?.close();
   }
 }
 
 export async function clearPendingJobs(): Promise<void> {
+  let db: IDBDatabase | null = null;
   try {
-    const db = await openJobsDb();
-    await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(STORE_NAME, "readwrite");
-      tx.objectStore(STORE_NAME).clear();
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error);
-    });
-    db.close();
+    db = await openJobsDb();
+    const tx = db.transaction(STORE_NAME, "readwrite");
+    tx.objectStore(STORE_NAME).clear();
+    await awaitTx(tx);
   } catch {
     // Ignore storage errors
+  } finally {
+    db?.close();
   }
 }

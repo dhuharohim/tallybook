@@ -1,17 +1,68 @@
-import type { FxConversion } from "./types";
+import type { FxConversion, ReceiptRecord } from "./types";
 
-const ZERO_DECIMAL_CURRENCIES = new Set(["JPY", "IDR", "KRW", "VND", "CLP", "HUF"]);
+const ZERO_DECIMAL_CURRENCIES = new Set([
+  "BIF",
+  "CLP",
+  "DJF",
+  "GNF",
+  "HUF",
+  "IDR",
+  "ISK",
+  "JPY",
+  "KMF",
+  "KRW",
+  "PYG",
+  "RWF",
+  "UGX",
+  "VND",
+  "VUV",
+  "XAF",
+  "XOF",
+  "XPF",
+]);
+const THREE_DECIMAL_CURRENCIES = new Set([
+  "BHD",
+  "IQD",
+  "JOD",
+  "KWD",
+  "LYD",
+  "OMR",
+  "TND",
+]);
 const ISO_CURRENCY_RE = /^[A-Z]{3}$/;
 
+export function getCurrencyDecimals(currency: string): number {
+  const code = currency.toUpperCase();
+  if (ZERO_DECIMAL_CURRENCIES.has(code)) return 0;
+  if (THREE_DECIMAL_CURRENCIES.has(code)) return 3;
+  return 2;
+}
+
 export function isZeroDecimalCurrency(currency: string): boolean {
-  return ZERO_DECIMAL_CURRENCIES.has(currency.toUpperCase());
+  return getCurrencyDecimals(currency) === 0;
 }
 
 export function roundCurrency(amount: number, currency: string): number {
-  const decimals = isZeroDecimalCurrency(currency) ? 0 : 2;
+  if (!Number.isFinite(amount)) return 0;
+  const decimals = getCurrencyDecimals(currency);
   const factor = Math.pow(10, decimals);
-  const rounded = Math.round(amount * factor) / factor;
+  const rounded =
+    Math.round((amount + Number.EPSILON * Math.sign(amount)) * factor) / factor;
   return Object.is(rounded, -0) ? 0 : rounded;
+}
+
+/**
+ * Returns the receipt's FX conversion ONLY if it matches the active target currency.
+ * Prevents mixing stale amounts across currencies during switches or partial failures.
+ */
+export function getMatchingFx(
+  receipt: Pick<ReceiptRecord, "fx">,
+  targetCurrency: string
+): FxConversion | null {
+  if (!receipt.fx) return null;
+  return receipt.fx.to.toUpperCase() === targetCurrency.toUpperCase()
+    ? receipt.fx
+    : null;
 }
 
 /**
@@ -44,9 +95,9 @@ export function invertFxRate(rate: number): number | null {
 }
 
 export function formatMoney(amount: number | null, currency: string | null): string {
-  if (amount === null || Number.isNaN(amount)) return "—";
+  if (amount === null || !Number.isFinite(amount)) return "—";
   const code = (currency || "USD").toUpperCase();
-  const decimals = isZeroDecimalCurrency(code) ? 0 : 2;
+  const decimals = getCurrencyDecimals(code);
   const safe = Object.is(amount, -0) ? 0 : amount;
   try {
     return new Intl.NumberFormat("en-US", {
@@ -86,18 +137,23 @@ interface CachedRate {
   rateDate: string;
   source: "frankfurter" | "currency-api" | "same-currency";
   isLatestFallback?: boolean;
+  expiresAt?: number;
 }
 
 const MAX_CACHE_SIZE = 500;
+const SAME_DAY_TTL_MS = 15 * 60 * 1000;
 const rateCache = new Map<string, CachedRate>();
 const pendingLookups = new Map<string, Promise<CachedRate>>();
 
-function setCache(key: string, value: CachedRate) {
+function setCache(key: string, value: CachedRate, isSameDay = false) {
   if (rateCache.size >= MAX_CACHE_SIZE) {
     const oldest = rateCache.keys().next().value;
     if (oldest) rateCache.delete(oldest);
   }
-  rateCache.set(key, value);
+  rateCache.set(
+    key,
+    isSameDay ? { ...value, expiresAt: Date.now() + SAME_DAY_TTL_MS } : value
+  );
 }
 
 export function clearFxCache(): void {
@@ -109,7 +165,8 @@ export async function fetchHistoricalRate(
   fromRaw: string,
   toRaw: string,
   requestedDateRaw: string | null,
-  fetchImpl: typeof fetch = fetch
+  fetchImpl: typeof fetch = fetch,
+  timeoutMs = 7000
 ): Promise<CachedRate> {
   const from = fromRaw.trim().toUpperCase();
   const to = toRaw.trim().toUpperCase();
@@ -118,17 +175,25 @@ export async function fetchHistoricalRate(
     throw new Error(`Invalid currency code: ${fromRaw} -> ${toRaw}`);
   }
 
+  const today = new Date().toISOString().slice(0, 10);
   const requestedDate = normalizeDateForFx(requestedDateRaw);
+  const isSameDay = requestedDate === today;
+
   if (from === to) {
     return { rate: 1, rateDate: requestedDate, source: "same-currency" };
   }
 
   const cacheKey = `${requestedDate}:${from}:${to}`;
   const cached = rateCache.get(cacheKey);
-  if (cached) return cached;
+  if (cached && (!cached.expiresAt || cached.expiresAt > Date.now())) {
+    return cached;
+  }
+  if (cached) rateCache.delete(cacheKey);
 
   const inFlight = pendingLookups.get(cacheKey);
   if (inFlight && fetchImpl === fetch) return inFlight;
+
+  const perCallTimeout = Math.max(1500, Math.min(7000, timeoutMs));
 
   const lookupPromise = (async (): Promise<CachedRate> => {
     // 1. Primary: Frankfurter (ECB historical rates, free, no key)
@@ -136,7 +201,7 @@ export async function fetchHistoricalRate(
       const url = `https://api.frankfurter.dev/v1/${requestedDate}?base=${encodeURIComponent(from)}&symbols=${encodeURIComponent(to)}`;
       const res = await fetchImpl(url, {
         headers: { Accept: "application/json" },
-        signal: AbortSignal.timeout(7000),
+        signal: AbortSignal.timeout(perCallTimeout),
       });
       if (res.ok) {
         const data = (await res.json()) as {
@@ -150,7 +215,7 @@ export async function fetchHistoricalRate(
             rateDate: data.date || requestedDate,
             source: "frankfurter",
           };
-          setCache(cacheKey, result);
+          setCache(cacheKey, result, isSameDay);
           return result;
         }
       }
@@ -167,7 +232,7 @@ export async function fetchHistoricalRate(
         const url = `https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@${encodeURIComponent(tag)}/v1/currencies/${encodeURIComponent(fromLower)}.json`;
         const res = await fetchImpl(url, {
           headers: { Accept: "application/json" },
-          signal: AbortSignal.timeout(7000),
+          signal: AbortSignal.timeout(perCallTimeout),
         });
         if (res.ok) {
           const data = (await res.json()) as Record<string, unknown>;
@@ -183,7 +248,7 @@ export async function fetchHistoricalRate(
             };
             // Only cache true historical rates under requestedDate
             if (!isLatestFallback) {
-              setCache(cacheKey, result);
+              setCache(cacheKey, result, isSameDay);
             }
             return result;
           }
@@ -217,6 +282,7 @@ export async function convertReceiptAmount(params: {
   to: string;
   date: string | null;
   fetchImpl?: typeof fetch;
+  timeoutMs?: number;
 }): Promise<FxConversion> {
   const requestedDate = normalizeDateForFx(params.date);
   const { rate, rateDate, source, isLatestFallback } =
@@ -224,12 +290,19 @@ export async function convertReceiptAmount(params: {
       params.from,
       params.to,
       requestedDate,
-      params.fetchImpl
+      params.fetchImpl,
+      params.timeoutMs
     );
 
-  const convertedTotal = roundCurrency(params.total * rate, params.to);
+  const rawConverted = params.total * rate;
+  if (!Number.isFinite(rawConverted)) {
+    throw new Error("Converted amount exceeded safe numeric bounds");
+  }
+  const convertedTotal = roundCurrency(rawConverted, params.to);
   const convertedTax =
-    params.tax !== null ? roundCurrency(params.tax * rate, params.to) : null;
+    params.tax !== null && Number.isFinite(params.tax * rate)
+      ? roundCurrency(params.tax * rate, params.to)
+      : null;
 
   return {
     from: params.from.toUpperCase(),

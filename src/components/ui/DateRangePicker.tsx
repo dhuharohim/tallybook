@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Calendar, ChevronDown, X } from "lucide-react";
 import { Button } from "@/components/ui/primitives";
@@ -29,6 +29,7 @@ interface PopoverPos {
   bottom?: number;
   left: number;
   width: number;
+  maxHeight: number;
 }
 
 const MONTH_SHORT = [
@@ -76,8 +77,11 @@ function getMonthBounds(ym: string): { from: string; to: string } {
 
 function shiftDaysIso(daysOffset: number): string {
   const d = new Date();
-  d.setUTCDate(d.getUTCDate() + daysOffset);
-  return d.toISOString().slice(0, 10);
+  d.setDate(d.getDate() + daysOffset);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
 }
 
 function formatTriggerLabel(val: DateFilterValue): string {
@@ -90,7 +94,9 @@ function formatTriggerLabel(val: DateFilterValue): string {
       const fromParts = val.from.split("-");
       const fM = Number(fromParts[1]);
       const fD = Number(fromParts[2]);
-      return `${MONTH_SHORT[fM - 1]} ${fD} - ${formatShortIso(val.to)}`;
+      if (fM >= 1 && fM <= 12 && fD >= 1) {
+        return `${MONTH_SHORT[fM - 1]} ${fD} - ${formatShortIso(val.to)}`;
+      }
     }
     return `${formatShortIso(val.from)} - ${formatShortIso(val.to)}`;
   }
@@ -112,6 +118,8 @@ export function DateRangePicker({
 
   const triggerRef = useRef<HTMLButtonElement>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
+  const fromInputId = useId();
+  const toInputId = useId();
 
   const isActive =
     value.mode === "missing" ||
@@ -130,15 +138,28 @@ export function DateRangePicker({
     if (left + popWidth > vw - 8) left = vw - popWidth - 8;
     if (left < 8) left = 8;
 
-    const spaceBelow = vh - rect.bottom - 12;
-    const spaceAbove = rect.top - 12;
+    const spaceBelow = vh - rect.bottom - 14;
+    const spaceAbove = rect.top - 14;
     const openUp = spaceBelow < estHeight && spaceAbove > spaceBelow;
+    const maxHeight = Math.max(
+      180,
+      Math.floor((openUp ? spaceAbove : spaceBelow) - 4)
+    );
 
-    if (openUp) {
-      setPos({ bottom: vh - rect.top + 6, left, width: popWidth });
-    } else {
-      setPos({ top: rect.bottom + 6, left, width: popWidth });
-    }
+    const next: PopoverPos = openUp
+      ? { bottom: Math.max(8, vh - rect.top + 6), left, width: popWidth, maxHeight }
+      : { top: Math.max(8, rect.bottom + 6), left, width: popWidth, maxHeight };
+
+    setPos((prev) =>
+      prev &&
+      prev.top === next.top &&
+      prev.bottom === next.bottom &&
+      prev.left === next.left &&
+      prev.width === next.width &&
+      prev.maxHeight === next.maxHeight
+        ? prev
+        : next
+    );
   }, [align]);
 
   useLayoutEffect(() => {
@@ -159,31 +180,36 @@ export function DateRangePicker({
       setOpen(false);
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        e.stopImmediatePropagation();
+        setOpen(false);
+        triggerRef.current?.focus();
+      }
     };
-    const onReposition = () => updatePosition();
+    const onScroll = (e: Event) => {
+      if (popoverRef.current?.contains(e.target as Node)) return;
+      updatePosition();
+    };
 
     document.addEventListener("mousedown", onOutside);
-    document.addEventListener("keydown", onKey);
-    window.addEventListener("resize", onReposition);
-    window.addEventListener("scroll", onReposition, true);
+    window.addEventListener("keydown", onKey, true);
+    window.addEventListener("resize", updatePosition);
+    window.addEventListener("scroll", onScroll, true);
     return () => {
       document.removeEventListener("mousedown", onOutside);
-      document.removeEventListener("keydown", onKey);
-      window.removeEventListener("resize", onReposition);
-      window.removeEventListener("scroll", onReposition, true);
+      window.removeEventListener("keydown", onKey, true);
+      window.removeEventListener("resize", updatePosition);
+      window.removeEventListener("scroll", onScroll, true);
     };
   }, [open, updatePosition]);
 
   const handleToggle = () => {
-    setOpen((prev) => {
-      const next = !prev;
-      if (next) {
-        setDraftFrom(value.from);
-        setDraftTo(value.to);
-      }
-      return next;
-    });
+    if (!open) {
+      setDraftFrom(value.from);
+      setDraftTo(value.to);
+    }
+    setOpen((prev) => !prev);
   };
 
   const applyCustomRange = (from: string, to: string) => {
@@ -213,10 +239,11 @@ export function DateRangePicker({
               bottom: pos.bottom,
               left: pos.left,
               width: pos.width,
+              maxHeight: pos.maxHeight,
             }}
-            className="z-[90] overflow-hidden rounded-xl border border-[rgba(20,19,17,0.14)] bg-white shadow-[0_18px_48px_rgba(20,19,17,0.2)]"
+            className="z-[90] flex flex-col overflow-hidden rounded-xl border border-[rgba(20,19,17,0.14)] bg-white shadow-[0_18px_48px_rgba(20,19,17,0.2)]"
           >
-            <div className="flex items-center justify-between border-b border-[rgba(20,19,17,0.08)] bg-[#FAF8F4] px-3.5 py-2.5">
+            <div className="flex shrink-0 items-center justify-between border-b border-[rgba(20,19,17,0.08)] bg-[#FAF8F4] px-3.5 py-2.5">
               <span className="text-[12px] font-semibold text-[#141311]">
                 Filter by receipt date
               </span>
@@ -236,7 +263,7 @@ export function DateRangePicker({
               )}
             </div>
 
-            <div className="space-y-3.5 p-3.5">
+            <div className="min-h-0 flex-1 space-y-3.5 overflow-y-auto p-3.5">
               {/* Quick Presets */}
               <div>
                 <div className="mb-1.5 text-[10px] font-semibold uppercase tracking-[0.06em] text-[#7C766E]">
@@ -347,10 +374,14 @@ export function DateRangePicker({
                 </div>
                 <div className="grid grid-cols-2 gap-2">
                   <div>
-                    <label className="mb-1 block text-[11px] font-medium text-[#524E48]">
+                    <label
+                      htmlFor={fromInputId}
+                      className="mb-1 block text-[11px] font-medium text-[#524E48]"
+                    >
                       From
                     </label>
                     <input
+                      id={fromInputId}
                       type="date"
                       value={draftFrom}
                       max={draftTo || undefined}
@@ -359,10 +390,14 @@ export function DateRangePicker({
                     />
                   </div>
                   <div>
-                    <label className="mb-1 block text-[11px] font-medium text-[#524E48]">
+                    <label
+                      htmlFor={toInputId}
+                      className="mb-1 block text-[11px] font-medium text-[#524E48]"
+                    >
                       To
                     </label>
                     <input
+                      id={toInputId}
                       type="date"
                       value={draftTo}
                       min={draftFrom || undefined}
@@ -374,7 +409,7 @@ export function DateRangePicker({
               </div>
             </div>
 
-            <div className="flex items-center justify-end gap-2 border-t border-[rgba(20,19,17,0.08)] bg-[#FAF8F4] px-3.5 py-2.5">
+            <div className="flex shrink-0 items-center justify-end gap-2 border-t border-[rgba(20,19,17,0.08)] bg-[#FAF8F4] px-3.5 py-2.5">
               <Button
                 type="button"
                 variant="ghost"
@@ -398,17 +433,21 @@ export function DateRangePicker({
       : null;
 
   return (
-    <div className="relative">
+    <div
+      className={`relative flex h-9 w-full items-center rounded-lg border transition-colors focus-within:ring-2 focus-within:ring-[#0D5C46]/25 ${
+        isActive
+          ? "border-[#0D5C46]/35 bg-[#EBF6F2]/55 text-[#0D5C46]"
+          : "border-[rgba(20,19,17,0.14)] bg-white text-[#141311] hover:border-[rgba(20,19,17,0.24)]"
+      }`}
+    >
       <button
         ref={triggerRef}
         type="button"
         onClick={handleToggle}
         aria-haspopup="dialog"
         aria-expanded={open}
-        className={`flex h-9 w-full cursor-pointer items-center justify-between gap-2 rounded-lg border px-3 text-[13px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0D5C46]/25 ${
-          isActive
-            ? "border-[#0D5C46]/35 bg-[#EBF6F2]/55 font-medium text-[#0D5C46]"
-            : "border-[rgba(20,19,17,0.14)] bg-white text-[#141311] hover:border-[rgba(20,19,17,0.24)]"
+        className={`flex h-full min-w-0 flex-1 cursor-pointer items-center justify-between gap-2 pl-3 text-left text-[13px] focus-visible:outline-none ${
+          isActive ? "pr-1 font-medium" : "pr-3"
         }`}
       >
         <span className="flex min-w-0 items-center gap-2">
@@ -426,31 +465,7 @@ export function DateRangePicker({
             {formatTriggerLabel(value)}
           </span>
         </span>
-        {isActive ? (
-          <span
-            role="button"
-            tabIndex={0}
-            aria-label="Clear date filter"
-            onClick={(e) => {
-              e.stopPropagation();
-              onChange(EMPTY_DATE_FILTER);
-              setDraftFrom("");
-              setDraftTo("");
-            }}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" || e.key === " ") {
-                e.preventDefault();
-                e.stopPropagation();
-                onChange(EMPTY_DATE_FILTER);
-                setDraftFrom("");
-                setDraftTo("");
-              }
-            }}
-            className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-[#0D5C46] hover:bg-[#0D5C46]/15"
-          >
-            <X className="h-3 w-3" strokeWidth={2.2} />
-          </span>
-        ) : (
+        {!isActive && (
           <ChevronDown
             className={`h-3.5 w-3.5 shrink-0 text-[#7C766E] transition-transform duration-150 ${
               open ? "rotate-180" : ""
@@ -459,6 +474,21 @@ export function DateRangePicker({
           />
         )}
       </button>
+
+      {isActive && (
+        <button
+          type="button"
+          aria-label="Clear date filter"
+          onClick={() => {
+            onChange(EMPTY_DATE_FILTER);
+            setDraftFrom("");
+            setDraftTo("");
+          }}
+          className="mr-1.5 inline-flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-[#0D5C46] transition-colors hover:bg-[#0D5C46]/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0D5C46]/35"
+        >
+          <X className="h-3.5 w-3.5" strokeWidth={2.2} />
+        </button>
+      )}
 
       {popoverNode}
     </div>

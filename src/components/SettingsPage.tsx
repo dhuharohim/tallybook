@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useId, useState } from "react";
 import {
   ArrowLeftRight,
   Check,
@@ -18,6 +18,7 @@ import {
   Input,
   TallyCard,
 } from "@/components/ui/primitives";
+import { matchCustomKeyword } from "@/lib/audit";
 import {
   formatFxRate,
   formatMoney,
@@ -34,6 +35,7 @@ export interface ActiveFxPair {
   dailyRate: number;
   agreedRate: number | null;
   rateDate: string;
+  hasMultipleDates?: boolean;
   source: string;
   count: number;
 }
@@ -74,6 +76,11 @@ function getPreviewSampleAmount(forwardRate: number): number {
   return 100;
 }
 
+function formatHighPrecisionDraft(val: number): string {
+  if (!Number.isFinite(val) || val <= 0) return "";
+  return Number(val.toPrecision(10)).toString();
+}
+
 export function SettingsPage({
   targetCurrency,
   isRefreshingFx,
@@ -88,12 +95,30 @@ export function SettingsPage({
   const [editingPair, setEditingPair] = useState<string | null>(null);
   const [pairDraft, setPairDraft] = useState("");
   const [pairReversed, setPairReversed] = useState(false);
+  const [pairError, setPairError] = useState<string | null>(null);
 
-  const [newPairFrom, setNewPairFrom] = useState("EUR");
+  const [newPairFrom, setNewPairFrom] = useState(() =>
+    targetCurrency.toUpperCase() === "EUR" ? "USD" : "EUR"
+  );
   const [newPairRate, setNewPairRate] = useState("");
   const [newPairReversed, setNewPairReversed] = useState(false);
 
   const [newKeyword, setNewKeyword] = useState("");
+
+  const maxMealId = useId();
+  const maxReceiptId = useId();
+  const requireTaxId = useId();
+  const newRateId = useId();
+
+  // Keep source currency distinct from targetCurrency & close stale inline editors on currency switch
+  useEffect(() => {
+    setEditingPair(null);
+    setPairError(null);
+    if (newPairFrom.toUpperCase() === targetCurrency.toUpperCase()) {
+      setNewPairFrom(targetCurrency.toUpperCase() === "EUR" ? "USD" : "EUR");
+      setNewPairRate("");
+    }
+  }, [targetCurrency, newPairFrom]);
 
   const customKeywords = policy.customFlagKeywords ?? [];
 
@@ -158,12 +183,9 @@ export function SettingsPage({
   })();
 
   const countKeywordMatches = (kw: string) => {
-    const escaped = kw.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    const re = new RegExp(`(^|[^\\p{L}\\p{N}])${escaped}([^\\p{L}\\p{N}]|$)`, "iu");
+    if (!policy.enabled) return 0;
     return receipts.filter(
-      (r) =>
-        r.lineItems.some((li) => re.test(li.description)) ||
-        (r.merchant && re.test(r.merchant))
+      (r) => !r.excluded && r.isReadable && Boolean(matchCustomKeyword(r, kw))
     ).length;
   };
 
@@ -255,7 +277,9 @@ export function SettingsPage({
                     <div className="mt-2.5 space-y-1.5 font-mono text-[12px] tabular-nums">
                       <div className="flex items-start justify-between gap-2 text-[#524E48]">
                         <span className="text-[11px] text-[#7C766E]">
-                          Daily ({p.rateDate})
+                          {p.hasMultipleDates
+                            ? `Daily (varies · ${p.rateDate})`
+                            : `Daily (${p.rateDate})`}
                         </span>
                         <div className="text-right">
                           <div className="font-medium text-[#141311]">
@@ -281,15 +305,20 @@ export function SettingsPage({
                             e.preventDefault();
                             if (!pairDraft.trim()) {
                               onSetAgreedRate(p.pairKey, null);
-                            } else {
-                              const resolved = resolveForwardFxRate(
-                                Number(pairDraft),
-                                pairReversed
-                              );
-                              if (resolved !== null) {
-                                onSetAgreedRate(p.pairKey, resolved);
-                              }
+                              setPairError(null);
+                              setEditingPair(null);
+                              return;
                             }
+                            const resolved = resolveForwardFxRate(
+                              Number(pairDraft),
+                              pairReversed
+                            );
+                            if (resolved === null) {
+                              setPairError("Enter a positive number");
+                              return;
+                            }
+                            onSetAgreedRate(p.pairKey, resolved);
+                            setPairError(null);
                             setEditingPair(null);
                           }}
                           className="mt-2 space-y-2 rounded-lg border border-[rgba(20,19,17,0.08)] bg-[#FAF8F4] p-2.5"
@@ -306,13 +335,9 @@ export function SettingsPage({
                                 const currentNum = Number(pairDraft);
                                 const nextReversed = !pairReversed;
                                 setPairReversed(nextReversed);
+                                setPairError(null);
                                 if (Number.isFinite(currentNum) && currentNum > 0) {
-                                  const flipped = 1 / currentNum;
-                                  setPairDraft(
-                                    flipped >= 1
-                                      ? Number(flipped.toFixed(4)).toString()
-                                      : Number(flipped.toFixed(6)).toString()
-                                  );
+                                  setPairDraft(formatHighPrecisionDraft(1 / currentNum));
                                 }
                               }}
                               title="Flip input direction"
@@ -330,8 +355,12 @@ export function SettingsPage({
                               min="0"
                               mono
                               autoFocus
+                              invalid={Boolean(pairError)}
                               value={pairDraft}
-                              onChange={(e) => setPairDraft(e.target.value)}
+                              onChange={(e) => {
+                                setPairDraft(e.target.value);
+                                if (pairError) setPairError(null);
+                              }}
                               placeholder={
                                 pairReversed
                                   ? `Rate in ${p.from}`
@@ -352,13 +381,22 @@ export function SettingsPage({
                               type="button"
                               variant="ghost"
                               size="icon"
-                              onClick={() => setEditingPair(null)}
+                              onClick={() => {
+                                setPairError(null);
+                                setEditingPair(null);
+                              }}
                               className="h-8 w-8 shrink-0"
                               aria-label="Cancel edit"
                             >
                               <X className="h-3.5 w-3.5" strokeWidth={1.75} />
                             </Button>
                           </div>
+
+                          {pairError && (
+                            <div className="font-sans text-[11px] font-medium text-[#C82829]">
+                              {pairError}
+                            </div>
+                          )}
 
                           {draftForward !== null && (
                             <div className="rounded-md bg-white px-2 py-1 font-mono text-[10.5px] text-[#524E48]">
@@ -404,19 +442,17 @@ export function SettingsPage({
                                 const preferReverse = baseRate > 0 && baseRate < 0.05;
                                 setEditingPair(p.pairKey);
                                 setPairReversed(preferReverse);
+                                setPairError(null);
                                 if (baseRate > 0) {
                                   const initial = preferReverse
                                     ? 1 / baseRate
                                     : baseRate;
-                                  setPairDraft(
-                                    initial >= 1
-                                      ? Number(initial.toFixed(4)).toString()
-                                      : Number(initial.toFixed(6)).toString()
-                                  );
+                                  setPairDraft(formatHighPrecisionDraft(initial));
                                 } else {
                                   setPairDraft("");
                                 }
                               }}
+                              aria-label={`Edit agreed rate for ${p.from} to ${p.to}`}
                               title="Edit agreed rate"
                               className="inline-flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-[#0D5C46] hover:bg-[#EBF6F2]"
                             >
@@ -426,6 +462,7 @@ export function SettingsPage({
                               <button
                                 type="button"
                                 onClick={() => onSetAgreedRate(p.pairKey, null)}
+                                aria-label={`Reset ${p.from} to ${p.to} to daily rate`}
                                 title="Reset to daily rate"
                                 className="inline-flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-[#7C766E] hover:bg-[#FEF2F2] hover:text-[#C82829]"
                               >
@@ -462,7 +499,10 @@ export function SettingsPage({
 
               <div className="min-w-[200px] flex-1">
                 <div className="mb-1 flex items-center justify-between gap-2">
-                  <label className="text-[11px] font-medium text-[#524E48]">
+                  <label
+                    htmlFor={newRateId}
+                    className="text-[11px] font-medium text-[#524E48]"
+                  >
                     {newPairReversed
                       ? `Reverse rate (1 ${targetCurrency} = ? ${newPairFrom})`
                       : `Agreed rate (1 ${newPairFrom} = ? ${targetCurrency})`}
@@ -474,12 +514,7 @@ export function SettingsPage({
                       setNewPairReversed(nextRev);
                       const cur = Number(newPairRate);
                       if (Number.isFinite(cur) && cur > 0) {
-                        const flipped = 1 / cur;
-                        setNewPairRate(
-                          flipped >= 1
-                            ? Number(flipped.toFixed(4)).toString()
-                            : Number(flipped.toFixed(6)).toString()
-                        );
+                        setNewPairRate(formatHighPrecisionDraft(1 / cur));
                       }
                     }}
                     className="inline-flex h-5 cursor-pointer items-center gap-1 rounded-md border border-[rgba(20,19,17,0.12)] bg-white px-2 text-[10.5px] font-medium text-[#0D5C46] transition-colors hover:border-[#0D5C46]/35 hover:bg-[#EBF6F2]"
@@ -491,6 +526,7 @@ export function SettingsPage({
                   </button>
                 </div>
                 <Input
+                  id={newRateId}
                   type="number"
                   step="any"
                   min="0"
@@ -576,10 +612,14 @@ export function SettingsPage({
 
         <div className="mt-4 grid gap-4 sm:grid-cols-3">
           <div>
-            <label className="mb-1.5 block text-[12px] font-medium text-[#524E48]">
+            <label
+              htmlFor={maxMealId}
+              className="mb-1.5 block text-[12px] font-medium text-[#524E48]"
+            >
               Max per meal
             </label>
             <Input
+              id={maxMealId}
               type="number"
               min="0"
               step="any"
@@ -599,10 +639,14 @@ export function SettingsPage({
           </div>
 
           <div>
-            <label className="mb-1.5 block text-[12px] font-medium text-[#524E48]">
+            <label
+              htmlFor={maxReceiptId}
+              className="mb-1.5 block text-[12px] font-medium text-[#524E48]"
+            >
               Max per receipt
             </label>
             <Input
+              id={maxReceiptId}
               type="number"
               min="0"
               step="any"
@@ -622,10 +666,14 @@ export function SettingsPage({
           </div>
 
           <div>
-            <label className="mb-1.5 block text-[12px] font-medium text-[#524E48]">
+            <label
+              htmlFor={requireTaxId}
+              className="mb-1.5 block text-[12px] font-medium text-[#524E48]"
+            >
               Require tax line above
             </label>
             <Input
+              id={requireTaxId}
               type="number"
               min="0"
               step="any"

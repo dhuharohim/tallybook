@@ -1,7 +1,14 @@
 "use client";
 
-import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { AlertTriangle, ChevronsUpDown } from "lucide-react";
+
+const activeOverlayStack: symbol[] = [];
+
+export function hasActiveOverlay(): boolean {
+  return activeOverlayStack.length > 0;
+}
 
 export function cn(...classes: Array<string | false | null | undefined>): string {
   return classes.filter(Boolean).join(" ");
@@ -64,9 +71,11 @@ function CardPatternBackdrop({
   pattern: CardPattern;
   dark?: boolean;
 }) {
+  const uid = useId().replace(/:/g, "");
   if (pattern === "none") return null;
 
   if (pattern === "tally-marks") {
+    const pid = `tb-tally-${dark ? "d" : "l"}-${uid}`;
     return (
       <svg
         aria-hidden="true"
@@ -78,7 +87,7 @@ function CardPatternBackdrop({
       >
         <defs>
           <pattern
-            id={dark ? "tb-tally-dark" : "tb-tally-light"}
+            id={pid}
             width="64"
             height="48"
             patternUnits="userSpaceOnUse"
@@ -94,16 +103,13 @@ function CardPatternBackdrop({
             </g>
           </pattern>
         </defs>
-        <rect
-          width="100%"
-          height="100%"
-          fill={`url(#${dark ? "tb-tally-dark" : "tb-tally-light"})`}
-        />
+        <rect width="100%" height="100%" fill={`url(#${pid})`} />
       </svg>
     );
   }
 
   if (pattern === "ledger-grid") {
+    const pid = `tb-grid-${dark ? "d" : "l"}-${uid}`;
     return (
       <svg
         aria-hidden="true"
@@ -114,7 +120,7 @@ function CardPatternBackdrop({
       >
         <defs>
           <pattern
-            id={dark ? "tb-grid-dark" : "tb-grid-light"}
+            id={pid}
             width="24"
             height="24"
             patternUnits="userSpaceOnUse"
@@ -127,16 +133,13 @@ function CardPatternBackdrop({
             />
           </pattern>
         </defs>
-        <rect
-          width="100%"
-          height="100%"
-          fill={`url(#${dark ? "tb-grid-dark" : "tb-grid-light"})`}
-        />
+        <rect width="100%" height="100%" fill={`url(#${pid})`} />
       </svg>
     );
   }
 
   if (pattern === "diagonal-weave") {
+    const pid = `tb-diag-${dark ? "d" : "l"}-${uid}`;
     return (
       <svg
         aria-hidden="true"
@@ -147,7 +150,7 @@ function CardPatternBackdrop({
       >
         <defs>
           <pattern
-            id={dark ? "tb-diag-dark" : "tb-diag-light"}
+            id={pid}
             width="16"
             height="16"
             patternUnits="userSpaceOnUse"
@@ -163,11 +166,7 @@ function CardPatternBackdrop({
             />
           </pattern>
         </defs>
-        <rect
-          width="100%"
-          height="100%"
-          fill={`url(#${dark ? "tb-diag-dark" : "tb-diag-light"})`}
-        />
+        <rect width="100%" height="100%" fill={`url(#${pid})`} />
       </svg>
     );
   }
@@ -642,31 +641,60 @@ export function AnimatedOverlay({
 }) {
   const [rendered, setRendered] = useState(open);
   const [visible, setVisible] = useState(false);
+  const overlayTokenRef = useRef<symbol | null>(null);
+  const prevFocusRef = useRef<HTMLElement | null>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
 
   useEffect(() => {
     if (open) {
+      prevFocusRef.current = document.activeElement as HTMLElement | null;
       setRendered(true);
-      const raf = requestAnimationFrame(() => {
-        requestAnimationFrame(() => setVisible(true));
+      let raf2 = 0;
+      const raf1 = requestAnimationFrame(() => {
+        raf2 = requestAnimationFrame(() => {
+          setVisible(true);
+          panelRef.current?.focus({ preventScroll: true });
+        });
       });
-      return () => cancelAnimationFrame(raf);
+      return () => {
+        cancelAnimationFrame(raf1);
+        if (raf2) cancelAnimationFrame(raf2);
+      };
     } else {
       setVisible(false);
-      const t = setTimeout(() => setRendered(false), 230);
+      const t = setTimeout(() => {
+        setRendered(false);
+        prevFocusRef.current?.focus?.({ preventScroll: true });
+      }, 230);
       return () => clearTimeout(t);
     }
   }, [open]);
 
   useEffect(() => {
     if (!open) return;
+    const token = Symbol("overlay");
+    overlayTokenRef.current = token;
+    activeOverlayStack.push(token);
+
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key !== "Escape") return;
+      // Only the topmost overlay handles Escape
+      if (activeOverlayStack[activeOverlayStack.length - 1] !== token) return;
+      e.stopPropagation();
+      e.stopImmediatePropagation();
+      onCloseRef.current();
     };
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [open, onClose]);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      const idx = activeOverlayStack.lastIndexOf(token);
+      if (idx !== -1) activeOverlayStack.splice(idx, 1);
+    };
+  }, [open]);
 
-  if (!rendered) return null;
+  if (!rendered || typeof document === "undefined") return null;
 
   const containerAlign =
     variant === "responsive-detail"
@@ -682,7 +710,7 @@ export function AnimatedOverlay({
         ? "translate-y-0 opacity-100 sm:scale-100"
         : "translate-y-6 opacity-0 sm:translate-y-2 sm:scale-[0.97]";
 
-  return (
+  return createPortal(
     <div
       role="dialog"
       aria-modal="true"
@@ -698,16 +726,19 @@ export function AnimatedOverlay({
       )}
     >
       <div
+        ref={panelRef}
+        tabIndex={-1}
         onClick={(e) => e.stopPropagation()}
         className={cn(
-          "transition-[transform,opacity] duration-220 ease-[cubic-bezier(0.22,1,0.36,1)]",
+          "outline-none transition-[transform,opacity] duration-220 ease-[cubic-bezier(0.22,1,0.36,1)]",
           panelMotion,
           panelClassName
         )}
       >
         {children}
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }
 
@@ -724,14 +755,14 @@ export function AnimatedCurrencyValue({
   className?: string;
 }) {
   const [display, setDisplay] = useState(value);
-  const prevRef = useRef(value);
+  const currentValRef = useRef(value);
 
   useEffect(() => {
-    const start = prevRef.current;
+    const start = currentValRef.current;
     const end = value;
     if (start === end || !Number.isFinite(end)) {
       setDisplay(end);
-      prevRef.current = end;
+      currentValRef.current = end;
       return;
     }
 
@@ -740,7 +771,7 @@ export function AnimatedCurrencyValue({
       window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     if (prefersReduced) {
       setDisplay(end);
-      prevRef.current = end;
+      currentValRef.current = end;
       return;
     }
 
@@ -751,12 +782,11 @@ export function AnimatedCurrencyValue({
     const tick = (now: number) => {
       const p = Math.min(1, (now - t0) / duration);
       const eased = 1 - Math.pow(1 - p, 3);
-      setDisplay(start + (end - start) * eased);
+      const next = p < 1 ? start + (end - start) * eased : end;
+      currentValRef.current = next;
+      setDisplay(next);
       if (p < 1) {
         raf = requestAnimationFrame(tick);
-      } else {
-        setDisplay(end);
-        prevRef.current = end;
       }
     };
 

@@ -25,7 +25,7 @@ import {
   TrendingUp,
 } from "lucide-react";
 import { Badge, TallyCard } from "@/components/ui/primitives";
-import { formatMoney, roundCurrency } from "@/lib/fx";
+import { formatMoney, getMatchingFx, isValidIsoDate, roundCurrency } from "@/lib/fx";
 import type { ReceiptRecord, ReportSummary } from "@/lib/types";
 
 interface SpendingChartsProps {
@@ -86,13 +86,14 @@ const SHORT_MONTHS = [
   "Dec",
 ];
 
-function formatShortDate(iso: string): string {
+function formatShortDate(iso: string, includeYear = false): string {
   const parts = iso.split("-");
   if (parts.length !== 3) return iso;
+  const y = parts[0].slice(2);
   const m = Number(parts[1]);
   const d = Number(parts[2]);
   if (!m || !d || m < 1 || m > 12) return iso;
-  return `${SHORT_MONTHS[m - 1]} ${d}`;
+  return includeYear ? `${SHORT_MONTHS[m - 1]} ${d} '${y}` : `${SHORT_MONTHS[m - 1]} ${d}`;
 }
 
 export function SpendingCharts({
@@ -106,9 +107,7 @@ export function SpendingCharts({
   const analytics = useMemo(() => {
     const targetUpper = currency.toUpperCase();
     const included = receipts.filter((r) => !r.excluded);
-    const converted = included.filter(
-      (r) => r.fx && r.fx.to.toUpperCase() === targetUpper
-    );
+    const converted = included.filter((r) => Boolean(getMatchingFx(r, currency)));
 
     // 1. Derived Financial KPIs
     const amounts = converted
@@ -164,6 +163,11 @@ export function SpendingCharts({
         : 0;
 
     // 2. Time-series (Weekly & Daily) with Net / Tax stacked + Cumulative curve
+    const validDated = converted.filter((r) => r.date && isValidIsoDate(r.date));
+    const undatedCount = converted.length - validDated.length;
+    const distinctYears = new Set(validDated.map((r) => r.date!.slice(0, 4)));
+    const spansMultiYear = distinctYears.size > 1;
+
     const buildSeries = (mode: "weekly" | "daily") => {
       const buckets = new Map<
         string,
@@ -177,14 +181,24 @@ export function SpendingCharts({
         }
       >();
 
-      for (const r of converted) {
-        if (!r.date || !/^\d{4}-\d{2}-\d{2}$/.test(r.date)) continue;
-        const key = mode === "weekly" ? getMondayKey(r.date) : r.date;
+      for (const r of validDated) {
+        const key = mode === "weekly" ? getMondayKey(r.date!) : r.date!;
         const label =
-          mode === "weekly" ? `Wk ${formatShortDate(key)}` : formatShortDate(key);
+          mode === "weekly"
+            ? `Wk ${formatShortDate(key, spansMultiYear)}`
+            : formatShortDate(key, spansMultiYear);
         const totalAmt = r.fx!.convertedTotal;
-        const taxAmt = Math.min(totalAmt, Math.max(0, r.fx!.convertedTax ?? 0));
-        const netAmt = Math.max(0, totalAmt - taxAmt);
+        const rawTax = r.fx!.convertedTax ?? 0;
+        let taxAmt = 0;
+        let netAmt = totalAmt;
+        if (totalAmt >= 0) {
+          taxAmt = Math.min(totalAmt, Math.max(0, rawTax));
+          netAmt = Math.max(0, totalAmt - taxAmt);
+        } else {
+          // Negative refund: clamp tax toward 0 matching refund sign
+          taxAmt = rawTax < 0 ? Math.max(totalAmt, rawTax) : 0;
+          netAmt = totalAmt - taxAmt;
+        }
 
         const existing = buckets.get(key) ?? {
           key,
@@ -328,6 +342,7 @@ export function SpendingCharts({
       agreedCount,
       weeklySeries,
       dailySeries,
+      undatedCount,
       currencyExposure,
       payerBreakdown,
       auditHealth,
@@ -396,12 +411,24 @@ export function SpendingCharts({
           variant="default"
           pattern="diagonal-weave"
           spotlight
+          role={analytics.highestReceipt && onSelectReceipt ? "button" : undefined}
+          tabIndex={analytics.highestReceipt && onSelectReceipt ? 0 : undefined}
           onClick={() => {
             if (analytics.highestReceipt && onSelectReceipt) {
               onSelectReceipt(analytics.highestReceipt.id);
             }
           }}
-          className={`p-4 ${analytics.highestReceipt && onSelectReceipt ? "cursor-pointer" : ""}`}
+          onKeyDown={(e) => {
+            if (
+              analytics.highestReceipt &&
+              onSelectReceipt &&
+              (e.key === "Enter" || e.key === " ")
+            ) {
+              e.preventDefault();
+              onSelectReceipt(analytics.highestReceipt.id);
+            }
+          }}
+          className={`p-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0D5C46]/35 ${analytics.highestReceipt && onSelectReceipt ? "cursor-pointer" : ""}`}
         >
           <div className="flex items-center justify-between gap-1">
             <span className="text-[11.5px] font-medium text-[#524E48]">
@@ -466,6 +493,11 @@ export function SpendingCharts({
                 </h3>
                 {peakPeriod && (
                   <Badge variant="brand">Peak: {peakPeriod.label}</Badge>
+                )}
+                {analytics.undatedCount > 0 && (
+                  <Badge variant="warning">
+                    {analytics.undatedCount} undated omitted
+                  </Badge>
                 )}
               </div>
               <p className="mt-0.5 text-[12px] text-[#524E48]">
@@ -714,9 +746,9 @@ export function SpendingCharts({
               </div>
             </div>
 
-            {/* Compact Ranked Breakdown */}
+            {/* Compact Ranked Breakdown (all categories) */}
             <div className="mt-2 space-y-2.5">
-              {summary.categories.slice(0, 6).map((c, idx) => {
+              {summary.categories.map((c, idx) => {
                 const color = CATEGORY_SWATCHES[idx % CATEGORY_SWATCHES.length];
                 return (
                   <div key={c.category}>
