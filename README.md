@@ -1,5 +1,13 @@
 # Tallybook
 
+<p align="left">
+  <img src="https://img.shields.io/badge/Next.js-15-0B3B2E?style=flat-square&logo=nextdotjs&logoColor=white" alt="Next.js 15" />
+  <img src="https://img.shields.io/badge/React-19-0B3B2E?style=flat-square&logo=react&logoColor=white" alt="React 19" />
+  <img src="https://img.shields.io/badge/TypeScript-5-0B3B2E?style=flat-square&logo=typescript&logoColor=white" alt="TypeScript 5" />
+  <img src="https://img.shields.io/badge/Vercel_AI_SDK-Tool_Calling-0D5C46?style=flat-square" alt="Vercel AI SDK" />
+  <img src="https://img.shields.io/badge/Vitest-22_passing-117A4B?style=flat-square&logo=vitest&logoColor=white" alt="22 tests passing" />
+</p>
+
 **Edvinci AI Hackathon 2026 | Track: AI for Work (`PS-02`)**
 
 Turn a messy batch of multilingual, multi-currency receipts (paper photos, PDF invoices, and app screenshots) into a single-currency, audited expense report with historical exchange rates, automatic flag checks, source-linked Q&A, spending policies, cost splitting, a timestamped document change log, and reconciled CSV/PDF export.
@@ -95,6 +103,22 @@ npm run dev
 ```
 
 Open [http://localhost:3000](http://localhost:3000).
+
+---
+
+## Documentation
+
+Detailed engineering specs and agent guidelines are maintained alongside the codebase:
+
+| Document | Contents |
+| --- | --- |
+| [`AGENTS.md`](./AGENTS.md) | Coding agent rules, financial/security invariants, React 19 concurrency rules, and commit verification checklist |
+| [`docs/01-architecture-and-flow.md`](./docs/01-architecture-and-flow.md) | System diagram, upload/extraction pipeline, vision/chat fallback chains, and concurrency guarantees |
+| [`docs/02-data-model-and-audit-trail.md`](./docs/02-data-model-and-audit-trail.md) | Domain ER diagram, `localStorage` + `IndexedDB` persistence strategy, and document change log lifecycle |
+| [`docs/03-api-specification.md`](./docs/03-api-specification.md) | Full request/response contracts, Zod bounds, rate limits, and tool definitions for `/api/extract`, `/api/fx`, and `/api/ask` |
+| [`docs/04-security-and-guardrails.md`](./docs/04-security-and-guardrails.md) | Magic-byte validation, EXIF stripping, prompt-injection fencing, scope lock, and CWE-1236 CSV protection |
+| [`docs/05-design-system.md`](./docs/05-design-system.md) | Archival Forest Ledger palette, IBM Plex typography, SVG patterns, Portal overlays, and responsive rules |
+| [`docs/06-testing-and-agentic-log.md`](./docs/06-testing-and-agentic-log.md) | 22-test Vitest coverage matrix, manual smoke checklist, and transparent agentic engineering log |
 
 ---
 
